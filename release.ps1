@@ -14,9 +14,12 @@ param(
     [string]$NotesFile = "release-notes.md"
 )
 
-$ErrorActionPreference = "Stop"
+# "Continue": PowerShell 5.1 turns anything gh or cargo prints on stderr into a
+# fatal error under "Stop". Native commands are checked with $LASTEXITCODE instead,
+# and the file commands below carry -ErrorAction Stop themselves.
+$ErrorActionPreference = "Continue"
 $root = $PSScriptRoot
-Set-Location $root
+Set-Location $root -ErrorAction Stop
 
 $keyPath = Join-Path $env:USERPROFILE ".tauri\sahm.key"
 if (-not (Test-Path $keyPath)) { throw "Signing key not found: $keyPath" }
@@ -65,8 +68,8 @@ $latest = Join-Path $nsis "latest.json"
 [IO.File]::WriteAllText($latest, ($manifest | ConvertTo-Json -Depth 5), (New-Object Text.UTF8Encoding $false))
 
 # A copy next to the project, like before, for installing by hand.
-Get-ChildItem $root -Filter "Sahm_*_setup.exe" | Remove-Item
-Copy-Item $setup (Join-Path $root "Sahm_${version}_setup.exe")
+Get-ChildItem $root -Filter "Sahm_*_setup.exe" | Remove-Item -ErrorAction Stop
+Copy-Item $setup (Join-Path $root "Sahm_${version}_setup.exe") -ErrorAction Stop
 
 $ghArgs = @("release", "create", $tag, $setup, $latest, "--repo", $Repo, "--title", "Sahm $version")
 if ($notes) { $ghArgs += @("--notes-file", $notesPath) } else { $ghArgs += @("--notes", "") }
