@@ -1,6 +1,6 @@
 [package]
 name = "sahm"
-version = "0.14.0"
+version = "0.15.0"
 description = "Sahm - fast multi-connection download manager"
 edition = "2021"
 

@@ -27,6 +27,9 @@ pub struct Tools {
     /// yt-dlp needs a JavaScript runtime for YouTube's signature puzzles.
     pub deno: Option<PathBuf>,
     pub node: Option<PathBuf>,
+    /// Sent with every request yt-dlp makes: the browser's Referer, cookies
+    /// and User-Agent for a video caught in a page.
+    pub headers: Vec<(String, String)>,
 }
 
 #[derive(Serialize)]
@@ -69,6 +72,7 @@ pub fn find(data_dir: &Path) -> Tools {
         ffmpeg: own("ffmpeg").or_else(|| which("ffmpeg")),
         deno: own("deno").or_else(|| which("deno")),
         node: which("node"),
+        headers: Vec::new(),
     }
 }
 
@@ -91,6 +95,9 @@ impl Tools {
             c.arg("--js-runtimes").arg(format!("deno:{}", d.display()));
         } else if let Some(n) = &self.node {
             c.arg("--js-runtimes").arg(format!("node:{}", n.display()));
+        }
+        for (k, v) in &self.headers {
+            c.arg("--add-header").arg(format!("{k}:{v}"));
         }
         Ok(c)
     }

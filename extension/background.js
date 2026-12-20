@@ -99,16 +99,108 @@ async function activeTabUrl() {
 // Sites whose pages Sahm reads with yt-dlp (a quality picker opens in the app).
 const VIDEO_SITES = /^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|twitter\.com|x\.com|twitch\.tv|reddit\.com|redd\.it|soundcloud\.com|bilibili\.com|ok\.ru|vk\.com|rumble\.com|streamable\.com|bitchute\.com|odysee\.com|ted\.com|archive\.org\/details)(\/|$)/i;
 
-async function sendVideoPage(url) {
+// `from`: the page a caught video plays in, so Sahm asks for it the way the
+// browser did (Referer, cookies, User-Agent).
+async function sendVideoPage(url, from = null) {
+  const body = { url };
+  if (from) {
+    Object.assign(body, {
+      pageUrl: from.pageUrl,
+      title: from.title,
+      cookies: await cookieHeader(url),
+      userAgent: navigator.userAgent,
+    });
+  }
   const res = await fetch(`${SAHM}/video`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ url }),
+    body: JSON.stringify(body),
     signal: AbortSignal.timeout(5000),
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
   flashBadge('✓', '#36c98a');
+}
+
+// ---------- videos playing in pages (the button over a player) ----------
+// Players fetch their video as an HLS/DASH playlist or as a file; the
+// <video> itself often only shows a blob: address. What each tab fetched is
+// kept (in session storage: the worker sleeps) so the button knows the real one.
+
+const STREAM_TYPE = /^(application\/(x-mpegurl|vnd\.apple\.mpegurl|dash\+xml)|audio\/(x-)?mpegurl)\b/i;
+const STREAM_EXT = /\.(m3u8|mpd)(\?|#|$)/i;
+const FILE_TYPE = /^(video\/(?!mp2t)|audio\/(?!mpegurl|x-mpegurl))/i;
+const SEGMENT = /\.(ts|m4s|aac|vtt|key)(\?|#|$)|[/_-](seg|segment|chunk|frag(ment)?)[-_]?\d/i;
+const MIN_FILE = 2 * 1024 * 1024;
+
+const tabKey = (tabId) => `media:${tabId}`;
+
+function headerOf(headers, name) {
+  return headers?.find((h) => h.name.toLowerCase() === name)?.value || '';
+}
+
+function mediaKind(details) {
+  const url = details.url;
+  const type = headerOf(details.responseHeaders, 'content-type');
+  if (STREAM_TYPE.test(type) || STREAM_EXT.test(url)) return { kind: 'stream' };
+  if (!FILE_TYPE.test(type) || SEGMENT.test(url)) return null;
+  // A player reads a file in pieces: the whole size is after the "/".
+  const range = headerOf(details.responseHeaders, 'content-range').match(/\/(\d+)/);
+  const size = Number(range ? range[1] : headerOf(details.responseHeaders, 'content-length')) || 0;
+  return size >= MIN_FILE ? { kind: 'file', size } : null;
+}
+
+async function rememberMedia(details) {
+  if (details.tabId < 0 || !/^https?:/i.test(details.url)) return;
+  const found = mediaKind(details);
+  if (!found) return;
+  const key = tabKey(details.tabId);
+  const list = (await chrome.storage.session.get(key))[key] || [];
+  if (list.some((m) => m.url === details.url)) return;
+  list.push({ url: details.url, frameId: details.frameId, at: Date.now(), ...found });
+  await chrome.storage.session.set({ [key]: list.slice(-40) });
+}
+
+// One write at a time: two playlists arriving together must both be kept.
+let mediaWrites = Promise.resolve();
+chrome.webRequest.onHeadersReceived.addListener(
+  (d) => { mediaWrites = mediaWrites.then(() => rememberMedia(d)).catch(() => {}); },
+  { urls: ['<all_urls>'], types: ['media', 'xmlhttprequest', 'other'] },
+  ['responseHeaders'],
+);
+// A new page in the tab: what the old one played is gone.
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.url) chrome.storage.session.remove(tabKey(tabId));
+});
+chrome.tabs.onRemoved.addListener((tabId) => chrome.storage.session.remove(tabKey(tabId)));
+
+// The best guess for "the video playing in this frame".
+async function pickMedia(tabId, frameId) {
+  const key = tabKey(tabId);
+  const all = (await chrome.storage.session.get(key))[key] || [];
+  const here = all.filter((m) => m.frameId === frameId);
+  const list = here.length ? here : all;
+  // A master playlist lists every quality; the first one fetched usually is it.
+  const streams = list.filter((m) => m.kind === 'stream');
+  const master = streams.find((m) => /master|playlist|manifest|index/i.test(m.url)) || streams[0];
+  if (master) return master.url;
+  const files = list.filter((m) => m.kind === 'file').sort((a, b) => b.size - a.size);
+  return files[0]?.url || null;
+}
+
+// The button over a player was clicked.
+async function grabPlayingVideo(msg, sender) {
+  if (!(await sahmRunning())) throw new Error('شغّل سهم الأول');
+  const frameUrl = msg.pageUrl || sender.url;
+  const topUrl = sender.tab?.url || frameUrl;
+  // Sites yt-dlp knows: their page gives every quality.
+  if (VIDEO_SITES.test(frameUrl)) return sendVideoPage(frameUrl);
+  if (sender.frameId === 0 && VIDEO_SITES.test(topUrl)) return sendVideoPage(topUrl);
+  const from = { pageUrl: frameUrl, title: msg.title || sender.tab?.title };
+  if (/^https?:/i.test(msg.src || '')) return sendVideoPage(msg.src, from);
+  const media = await pickMedia(sender.tab.id, sender.frameId);
+  // Nothing caught: yt-dlp may still find the video in the page.
+  return sendVideoPage(media || frameUrl, media ? from : null);
 }
 
 function flashBadge(text, color) {
@@ -251,10 +343,15 @@ chrome.contextMenus.onClicked.addListener((info, tab) => {
   });
 });
 
-chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   // The popup asks whether Sahm is running.
   if (msg === 'status') {
     sahmRunning().then(reply);
+    return true;
+  }
+  // The button over a video in a page.
+  if (msg?.type === 'video-button' && sender.tab) {
+    grabPlayingVideo(msg, sender).then(() => reply({ ok: true }), (e) => reply({ ok: false, error: String(e.message || e) }));
     return true;
   }
   // The popup's "get the files on this page" button.

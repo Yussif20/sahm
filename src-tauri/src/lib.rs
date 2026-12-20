@@ -55,8 +55,8 @@ fn add_download(
 }
 
 #[tauri::command]
-async fn video_info(m: Mgr<'_>, url: String) -> Result<video::VideoInfo, String> {
-    m.video_info(&url).await
+async fn video_info(m: Mgr<'_>, url: String, headers: Option<Vec<(String, String)>>) -> Result<video::VideoInfo, String> {
+    m.video_info(&url, headers.unwrap_or_default()).await
 }
 
 #[tauri::command]

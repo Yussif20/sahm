@@ -196,6 +196,9 @@ pub struct VideoRequest {
     pub mp3: bool,
     #[serde(default)]
     pub subs: String,
+    /// From the browser, for a video caught in a page: Referer, cookies...
+    #[serde(default)]
+    pub headers: Vec<(String, String)>,
 }
 
 /// A download request, from the UI or the browser extension.
@@ -563,7 +566,7 @@ impl<R: Runtime> Manager<R> {
             error: None,
             created_at: now_ms(),
             finished_at: None,
-            headers: Vec::new(),
+            headers: clean_headers(req.headers),
             name_hint: None,
             video: Some(VideoJob {
                 format: req.format,
@@ -679,9 +682,11 @@ impl<R: Runtime> Manager<R> {
         }
     }
 
-    pub async fn video_info(&self, url: &str) -> Result<video::VideoInfo, String> {
+    pub async fn video_info(&self, url: &str, headers: Vec<(String, String)>) -> Result<video::VideoInfo, String> {
         let url = check_url(url)?;
-        video::info(&video::find(&self.data_dir), &url).await
+        let mut tools = video::find(&self.data_dir);
+        tools.headers = clean_headers(headers);
+        video::info(&tools, &url).await
     }
 
     pub async fn video_tools(&self) -> video::ToolsStatus {
@@ -1306,9 +1311,10 @@ impl<R: Runtime> Manager<R> {
     /// A video page: fresh stream links from yt-dlp, each stream through the
     /// engine, then ffmpeg joins them.
     async fn download_video(self: &Arc<Self>, task: &Arc<Task>, stop: &Arc<AtomicBool>) -> Result<bool, String> {
-        let tools = video::find(&self.data_dir);
+        let mut tools = video::find(&self.data_dir);
         let (page, format, dir, id, has_name) = {
             let r = task.rec.lock().unwrap();
+            tools.headers = r.headers.clone();
             let v = r.video.as_ref().unwrap();
             (r.url.clone(), v.format.clone(), r.dir.clone(), r.id.clone(), !r.file_name.is_empty())
         };
@@ -1455,9 +1461,10 @@ impl<R: Runtime> Manager<R> {
     /// After a video is saved: MP3 conversion and subtitles. Neither may
     /// lose the downloaded file, so failures only leave a note.
     async fn after_video(self: &Arc<Self>, task: &Arc<Task>) {
-        let tools = video::find(&self.data_dir);
+        let mut tools = video::find(&self.data_dir);
         let (page, dir, file_name, job, id) = {
             let r = task.rec.lock().unwrap();
+            tools.headers = r.headers.clone();
             (r.url.clone(), r.dir.clone(), r.file_name.clone(), r.video.clone().unwrap_or_default(), r.id.clone())
         };
         let mut notes = Vec::new();
@@ -2366,7 +2373,10 @@ mod tests {
 
         let app = tauri::test::mock_app();
         let m = Manager::new(app.handle().clone()).unwrap();
-        let info = tauri::async_runtime::block_on(m.video_info(&url)).unwrap();
+        // SAHM_TEST_REFERER: a stream caught in a page, asked for as the browser did.
+        let headers: Vec<(String, String)> =
+            std::env::var("SAHM_TEST_REFERER").map(|r| vec![("Referer".into(), r)]).unwrap_or_default();
+        let info = tauri::async_runtime::block_on(m.video_info(&url, headers.clone())).unwrap();
         println!("{} | {} options: {:?}", info.title, info.options.len(),
             info.options.iter().map(|o| (&o.label, o.size)).collect::<Vec<_>>());
 
@@ -2382,6 +2392,7 @@ mod tests {
                 audio_only: false,
                 mp3: std::env::var("SAHM_TEST_MP3").is_ok(),
                 subs: std::env::var("SAHM_TEST_SUBS").unwrap_or_default(),
+                headers: headers.clone(),
             })
             .unwrap()
             .rec

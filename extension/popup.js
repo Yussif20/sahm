@@ -2,12 +2,15 @@ const enabled = document.getElementById('enabled');
 const minSize = document.getElementById('minSize');
 const status = document.getElementById('status');
 
-chrome.storage.local.get({ enabled: true, minSizeMB: 1 }).then((s) => {
+const videoButton = document.getElementById('videoButton');
+chrome.storage.local.get({ enabled: true, minSizeMB: 1, videoButton: true }).then((s) => {
   enabled.checked = s.enabled;
+  videoButton.checked = s.videoButton;
   minSize.value = String(s.minSizeMB);
 });
 
 enabled.addEventListener('change', () => chrome.storage.local.set({ enabled: enabled.checked }));
+videoButton.addEventListener('change', () => chrome.storage.local.set({ videoButton: videoButton.checked }));
 minSize.addEventListener('change', () => chrome.storage.local.set({ minSizeMB: Number(minSize.value) }));
 
 const grab = document.getElementById('grab-video');

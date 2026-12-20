@@ -48,8 +48,15 @@ struct AddBody {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct VideoBody {
     url: String,
+    /// Set when the extension caught the video in a page (the button over a
+    /// player): that page, its title and the browser's cookies for the video.
+    page_url: Option<String>,
+    title: Option<String>,
+    cookies: Option<String>,
+    user_agent: Option<String>,
 }
 
 pub fn start<R: Runtime>(app: AppHandle<R>, manager: Arc<Manager<R>>) {
@@ -142,9 +149,20 @@ fn handle<R: Runtime>(app: &AppHandle<R>, m: &Arc<Manager<R>>, req: &mut Request
             if !(body.url.starts_with("http://") || body.url.starts_with("https://")) {
                 return json(400, serde_json::json!({ "ok": false, "error": "bad url" }));
             }
+            // The browser's own request, so the site serves yt-dlp the same video.
+            let mut headers = Vec::new();
+            if let Some(p) = body.page_url.filter(|p| p.starts_with("http://") || p.starts_with("https://")) {
+                headers.push(("Referer".to_string(), p));
+            }
+            if let Some(v) = body.cookies.filter(|v| !v.is_empty()) {
+                headers.push(("Cookie".to_string(), v));
+            }
+            if let Some(v) = body.user_agent.filter(|v| !v.is_empty()) {
+                headers.push(("User-Agent".to_string(), v));
+            }
             // The app asks which quality; nothing downloads before the user picks.
             show_window(app);
-            let _ = app.emit("video-request", serde_json::json!({ "url": body.url }));
+            let _ = app.emit("video-request", serde_json::json!({ "url": body.url, "headers": headers, "title": body.title }));
             json(200, serde_json::json!({ "ok": true }))
         }
         (Method::Post, "/add") => {

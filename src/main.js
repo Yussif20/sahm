@@ -1046,8 +1046,13 @@ async function refreshTools() {
   return tools;
 }
 
-function openVideoDialog(url = '') {
+// A video caught by the button over a player: the browser's headers for it
+// (Referer, cookies) and the page's title, kept while its link is in the box.
+let videoFrom = null;
+
+function openVideoDialog(url = '', from = null) {
   videoInfo = null;
+  videoFrom = from && url ? { url, ...from } : null;
   $('#video-url').value = url;
   $('#video-dir').value = settings.downloadDir;
   ['video-tools', 'video-loading', 'video-error', 'video-meta', 'video-stale'].forEach((id) => show(id, false));
@@ -1074,8 +1079,12 @@ async function fetchVideo() {
   show('video-stale', ytdlpIsOld(t));
   show('video-loading', true);
   try {
-    const info = await invoke('video_info', { url });
+    const from = videoFrom?.url === url ? videoFrom : null;
+    const info = await invoke('video_info', { url, headers: from?.headers || null });
     if ($('#video-url').value.trim() !== url && extractUrls($('#video-url').value)[0] !== url) return;
+    // A bare stream link has no title of its own ("master", "index"...).
+    if (from?.title && info.site === 'Generic') info.title = from.title;
+    info.headers = from?.headers || null;
     videoInfo = info;
     renderVideo(info);
   } catch (e) {
@@ -1252,6 +1261,7 @@ $('#video-dialog form').addEventListener('submit', async (e) => {
         title: videoInfo.title,
         thumbnail: videoInfo.thumbnail || null,
         dir: $('#video-dir').value.trim() || null,
+        headers: videoInfo.headers || [],
         ...extra,
       },
     }));
@@ -1648,7 +1658,8 @@ $('#update-go').addEventListener('click', async () => {
   await listen('stats', (event) => showStats(event.payload));
   drawSpeed();
   await listen('after-done', (event) => startPowerCountdown(event.payload));
-  await listen('video-request', (event) => openVideoDialog(event.payload.url));
+  await listen('video-request', ({ payload }) => openVideoDialog(payload.url,
+    payload.headers?.length || payload.title ? { headers: payload.headers, title: payload.title } : null));
   await listen('tools-progress', ({ payload: p }) => {
     const pct = p.total ? ` ${Math.floor((p.done / p.total) * 100)}%` : ` ${fmtBytes(p.done)}`;
     document.querySelectorAll('[data-tools-progress]').forEach((el) => {
