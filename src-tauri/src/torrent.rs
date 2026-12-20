@@ -121,6 +121,37 @@ pub struct TorrentLive {
     pub uploaded: u64,
 }
 
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentFileState {
+    pub index: usize,
+    pub path: String,
+    pub size: u64,
+    /// Bytes of this file downloaded and checked.
+    pub done: u64,
+    pub selected: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PeerInfo {
+    pub addr: String,
+    /// The other side's program (e.g. "qBittorrent 4.6"), when it says.
+    pub client: String,
+    /// Bytes we got from them / sent them since connecting.
+    pub downloaded: u64,
+    pub uploaded: u64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TorrentDetails {
+    pub info_hash: String,
+    pub view: TorrentView,
+    pub files: Vec<TorrentFileState>,
+    pub peers: Vec<PeerInfo>,
+}
+
 pub struct Torrents {
     session: Arc<Session>,
     dir: PathBuf,
@@ -316,6 +347,58 @@ impl Torrents {
             Some(rel) => out.join(rel),
             None => out,
         })
+    }
+
+    /// Everything the details window shows: files with their progress and
+    /// the people downloading from / to us.
+    pub fn details(&self, id: &str) -> Result<TorrentDetails, String> {
+        let t = self.find(id)?;
+        let view = self.view(&t);
+        let stats = t.stats();
+        let only = t.only_files();
+        let files = t
+            .with_metadata(|m| {
+                m.info
+                    .iter_file_details()
+                    .enumerate()
+                    .map(|(index, f)| TorrentFileState {
+                        index,
+                        path: f.filename.to_pathbuf().to_string_lossy().into_owned(),
+                        size: f.len,
+                        done: stats.file_progress.get(index).copied().unwrap_or(0).min(f.len),
+                        selected: only.as_ref().is_none_or(|o| o.contains(&index)),
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut peers: Vec<PeerInfo> = t
+            .live()
+            .map(|live| {
+                live.per_peer_stats_snapshot(Default::default())
+                    .peers
+                    .into_iter()
+                    .map(|(addr, p)| PeerInfo {
+                        addr,
+                        client: p.client_name.unwrap_or_default(),
+                        downloaded: p.counters.fetched_bytes,
+                        uploaded: p.counters.uploaded_bytes,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        peers.sort_by(|a, b| b.downloaded.cmp(&a.downloaded));
+        Ok(TorrentDetails { info_hash: t.info_hash().as_string(), view, files, peers })
+    }
+
+    /// Changes which files of a torrent download (at least one).
+    pub async fn set_files(&self, id: &str, files: Vec<usize>) -> Result<TorrentDetails, String> {
+        if files.is_empty() {
+            return Err("اختار ملف واحد على الأقل".into());
+        }
+        let t = self.find(id)?;
+        let set: std::collections::HashSet<usize> = files.into_iter().collect();
+        self.session.update_only_files(&t, &set).await.map_err(|e| explain(&e))?;
+        self.details(id)
     }
 
     pub fn list(&self) -> Vec<TorrentView> {
@@ -647,6 +730,13 @@ mod tests {
             }
         }
         assert!(best > 20 << 20, "only {best} bytes in 2 minutes");
+
+        let d = t.details(&id).unwrap();
+        println!("details: {} files, {} peers, first file {} of {} bytes", d.files.len(), d.peers.len(), d.files[0].done, d.files[0].size);
+        assert!(d.files[0].done > 0 && d.files[0].selected);
+        assert!(!d.peers.is_empty() && d.peers.iter().any(|p| p.downloaded > 0));
+        assert!(t.set_files(&id, vec![]).await.is_err());
+        assert!(t.set_files(&id, vec![0]).await.unwrap().files[0].selected);
 
         let paused = t.pause(&id).await.unwrap();
         assert_eq!(paused.status, "paused");

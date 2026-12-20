@@ -224,8 +224,117 @@ function render(v) {
   el.querySelector('[data-act=verify]').hidden = v.status !== 'completed';
   el.querySelector('[data-act=limit]').hidden = v.status === 'completed' || !!v.torrent;
   if (v.torrent && v.torrent.files > 1) el.querySelector('[data-act=verify]').hidden = true;
+  el.querySelector('[data-act=details]').hidden = !v.torrent;
 
-  el.hidden = filter !== 'all' && groupOf(v.status) !== filter;
+  el.hidden = !isShown(v);
+}
+
+// ---------- search ----------
+
+let query = '';
+
+function isShown(v) {
+  if (filter !== 'all' && groupOf(v.status) !== filter) return false;
+  if (!query) return true;
+  const hay = `${v.fileName || ''} ${v.video?.title || ''} ${v.url || ''}`.toLowerCase();
+  return query.split(/\s+/).every((w) => hay.includes(w));
+}
+
+function applySearch() {
+  query = $('#search').value.trim().toLowerCase();
+  for (const v of items.values()) {
+    const el = rows.get(v.id);
+    if (el) el.hidden = !isShown(v);
+  }
+  refreshSummary();
+}
+
+$('#search').addEventListener('input', applySearch);
+$('#search').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && e.target.value) {
+    e.preventDefault();
+    e.stopPropagation();
+    e.target.value = '';
+    applySearch();
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f' && !document.querySelector('dialog[open]')) {
+    e.preventDefault();
+    $('#search').focus();
+    $('#search').select();
+  }
+});
+
+// ---------- speed graph + daily totals ----------
+
+const SPEED_POINTS = 120; // two minutes, one point a second
+const speedHistory = new Array(SPEED_POINTS).fill(0);
+let currentSpeed = 0;
+
+function drawSpeed() {
+  const canvas = $('#speed-graph');
+  const w = canvas.clientWidth;
+  const h = canvas.clientHeight;
+  if (!w || !h) return;
+  const dpr = window.devicePixelRatio || 1;
+  if (canvas.width !== Math.round(w * dpr)) {
+    canvas.width = Math.round(w * dpr);
+    canvas.height = Math.round(h * dpr);
+  }
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  const peak = Math.max(...speedHistory);
+  $('#speed-peak').textContent = peak > 0 ? `أعلى سرعة ${fmtBytes(peak)}/s` : '';
+  const top = Math.max(peak * 1.2, 64 * 1024);
+  const step = w / (SPEED_POINTS - 1);
+  const y = (v) => h - 4 - (v / top) * (h - 14);
+  // Now is on the right edge; older seconds go left.
+  const x = (i) => w - i * step;
+  ctx.beginPath();
+  speedHistory.forEach((v, i) => (i ? ctx.lineTo(x(i), y(v)) : ctx.moveTo(x(i), y(v))));
+  const line = ctx.createLinearGradient(w, 0, 0, 0);
+  line.addColorStop(0, '#6f42f5');
+  line.addColorStop(0.7, '#d6307f');
+  line.addColorStop(1, '#f2783a');
+  ctx.strokeStyle = line;
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+  ctx.lineTo(x(SPEED_POINTS - 1), h);
+  ctx.lineTo(x(0), h);
+  ctx.closePath();
+  const fill = ctx.createLinearGradient(0, 0, 0, h);
+  fill.addColorStop(0, 'rgba(214, 48, 127, .32)');
+  fill.addColorStop(1, 'rgba(111, 66, 245, 0)');
+  ctx.fillStyle = fill;
+  ctx.fill();
+}
+
+setInterval(() => {
+  // Newest first: index 0 is now.
+  speedHistory.unshift(currentSpeed);
+  speedHistory.length = SPEED_POINTS;
+  if (!document.hidden) drawSpeed();
+}, 1000);
+window.addEventListener('resize', drawSpeed);
+
+function showStats(t) {
+  $('#st-today').textContent = fmtBytes(t.today);
+  $('#st-month').textContent = fmtBytes(t.month);
+  $('#st-all').textContent = fmtBytes(t.all);
+  const max = Math.max(...t.week, 1);
+  const days = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
+  const box = $('#st-week');
+  box.replaceChildren(...t.week.map((b, i) => {
+    const bar = document.createElement('i');
+    bar.style.height = `${Math.max(8, (b / max) * 100)}%`;
+    const day = new Date(Date.now() - (t.week.length - 1 - i) * 86400000);
+    bar.title = `${i === t.week.length - 1 ? 'النهارده' : days[day.getDay()]}: ${fmtBytes(b)}`;
+    if (i === t.week.length - 1) bar.className = 'today';
+    return bar;
+  }));
 }
 
 function refreshSummary() {
@@ -240,8 +349,11 @@ function refreshSummary() {
     document.querySelector(`[data-count=${k}]`).textContent = n;
   }
   $('#total-speed').textContent = `${fmtBytes(speed)}/s`;
+  currentSpeed = speed;
   const anyVisible = [...rows.values()].some((r) => !r.hidden);
   $('#empty').classList.toggle('show', !anyVisible);
+  $('#empty p').textContent = query ? 'مفيش حاجة بالاسم ده' : 'مفيش تحميلات هنا';
+  $('#empty small').textContent = query ? 'جرّب كلمة تانية، أو امسح البحث بـ Esc' : 'الصق رابط فوق، أو اضغط Ctrl+V في أي حتة';
 }
 
 function upsert(v) {
@@ -470,6 +582,188 @@ $('#torrent-dialog form').addEventListener('submit', async (e) => {
     toast(`بدأ تحميل ${torrentInfo.name}`, 'ok');
   } catch {
     $('#torrent-go').disabled = false;
+  }
+});
+
+// ---------- torrent details ----------
+
+let tdId = null;
+let tdTimer = null;
+let tdChosen = null; // file selection the user changed but hasn't saved
+let tdLastPeers = new Map(); // address → bytes from them, for per-person speed
+let tdLastAt = 0;
+
+function openTorrentDetails(id) {
+  tdId = id;
+  tdChosen = null;
+  tdLastPeers = new Map();
+  $('#td-save').hidden = true;
+  $('#td-files').replaceChildren();
+  $('#td-peerlist').replaceChildren();
+  showTdTab('files');
+  if (!$('#td-dialog').open) $('#td-dialog').showModal();
+  refreshTorrentDetails();
+  clearInterval(tdTimer);
+  tdTimer = setInterval(refreshTorrentDetails, 1000);
+}
+
+$('#td-dialog').addEventListener('close', () => {
+  clearInterval(tdTimer);
+  tdId = null;
+});
+
+function showTdTab(tab) {
+  document.querySelectorAll('[data-td-tab]').forEach((b) => b.classList.toggle('active', b.dataset.tdTab === tab));
+  show('td-files', tab === 'files');
+  show('td-peerlist', tab === 'peers');
+}
+document.querySelectorAll('[data-td-tab]').forEach((b) => b.addEventListener('click', () => showTdTab(b.dataset.tdTab)));
+
+async function refreshTorrentDetails() {
+  const id = tdId;
+  if (!id) return;
+  let d;
+  try {
+    d = await invoke('torrent_details', { id });
+  } catch (err) {
+    clearInterval(tdTimer);
+    $('#td-dialog').close();
+    toast(String(err), 'error');
+    return;
+  }
+  if (id !== tdId) return;
+  renderTorrentDetails(d);
+}
+
+function tdCell(cls, text, dir) {
+  const el = document.createElement('span');
+  el.className = cls;
+  el.textContent = text;
+  if (dir) el.dir = dir;
+  return el;
+}
+
+function tdHeader(...labels) {
+  const row = document.createElement('div');
+  row.className = 'td-row headr';
+  for (const l of labels) row.append(tdCell('', l));
+  return row;
+}
+
+function renderTorrentDetails(d) {
+  const v = d.view;
+  $('#td-name').textContent = v.fileName;
+  const pct = v.size ? (v.downloaded / v.size) * 100 : 0;
+  const bar = $('#td-bar');
+  bar.style.width = `${pct}%`;
+  bar.className = v.status === 'completed' ? 'done' : v.status === 'failed' ? 'failed' : '';
+  const state = v.torrent.seeding ? 'خلص وبيرفع'
+    : v.status === 'connecting' ? 'بيدوّر على ناس' : STATUS_TEXT[v.status] || v.status;
+  $('#td-status').textContent = v.status === 'completed' ? state : `${state} · \u2066${pct.toFixed(1)}%\u2069`;
+  $('#td-done').textContent = `${fmtBytes(v.downloaded)} / ${fmtBytes(v.size)}`;
+  $('#td-down').textContent = `${fmtBytes(v.speed)}/s`;
+  $('#td-up').textContent = `${fmtBytes(v.torrent.uploadSpeed)}/s`;
+  $('#td-uploaded').textContent = fmtBytes(v.torrent.uploaded);
+  $('#td-eta').textContent = v.status === 'downloading' && v.torrent.eta ? fmtDuration(v.torrent.eta) : '—';
+  $('#td-peers').textContent = `${v.torrent.peers} شخص`;
+  $('#td-added').textContent = v.createdAt ? new Date(v.createdAt).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  $('#td-dir').textContent = v.dir;
+  $('#td-dir').title = v.dir;
+  $('#td-hash').textContent = d.infoHash;
+
+  // Files
+  $('#td-files-n').textContent = `(${d.files.length})`;
+  const files = $('#td-files');
+  const keepScroll = files.scrollTop;
+  const frag = [tdHeader('', 'الملف', 'الحجم', 'اتحمّل', '')];
+  for (const f of d.files) {
+    const chosen = tdChosen ? tdChosen.has(f.index) : f.selected;
+    const row = document.createElement('label');
+    row.className = `td-row${chosen ? '' : ' off'}`;
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = chosen;
+    cb.dataset.index = f.index;
+    cb.disabled = d.files.length === 1;
+    const p = f.size ? (f.done / f.size) * 100 : 100;
+    const prog = document.createElement('span');
+    prog.className = 'prog';
+    const pb = document.createElement('span');
+    pb.className = 'bar';
+    const fill = document.createElement('div');
+    fill.style.width = `${p}%`;
+    if (p >= 100) fill.className = 'done';
+    pb.append(fill);
+    prog.append(pb, tdCell('', `${p >= 100 ? 100 : p.toFixed(1)}%`));
+    const done = f.done >= f.size;
+    const state = done ? tdCell('st ok', 'خلص')
+      : !f.selected ? tdCell('st off', 'مش هيتحمّل')
+        : tdCell('st', v.status === 'downloading' ? 'بينزل' : 'لسه');
+    const name = tdCell('t', f.path);
+    name.title = f.path;
+    row.append(cb, name, tdCell('n', fmtBytes(f.size)), prog, state);
+    frag.push(row);
+  }
+  files.replaceChildren(...frag);
+  files.scrollTop = keepScroll;
+
+  // People
+  const now = performance.now();
+  const secs = tdLastAt ? (now - tdLastAt) / 1000 : 0;
+  tdLastAt = now;
+  $('#td-peers-n').textContent = `(${d.peers.length})`;
+  const peers = $('#td-peerlist');
+  if (!d.peers.length) {
+    const empty = document.createElement('div');
+    empty.className = 'td-empty';
+    empty.textContent = v.status === 'paused' || v.status === 'queued' || (v.status === 'completed' && !v.torrent.seeding)
+      ? 'التورنت مش شغال دلوقتي، فمفيش حد متوصّل' : 'بيدوّر على ناس…';
+    peers.replaceChildren(empty);
+  } else {
+    const list = [tdHeader('العنوان', 'البرنامج', 'خدت منه', 'إديته', 'السرعة')];
+    const next = new Map();
+    for (const p of d.peers) {
+      const before = tdLastPeers.get(p.addr);
+      const rate = secs && before !== undefined ? Math.max(0, p.downloaded - before) / secs : 0;
+      next.set(p.addr, p.downloaded);
+      const row = document.createElement('div');
+      row.className = 'td-row';
+      row.append(
+        tdCell('t', p.addr, 'ltr'),
+        tdCell('t', p.client || '—', 'ltr'),
+        tdCell('n', fmtBytes(p.downloaded)),
+        tdCell('n', fmtBytes(p.uploaded)),
+        tdCell('n', rate ? `${fmtBytes(rate)}/s` : '—'),
+      );
+      list.push(row);
+    }
+    tdLastPeers = next;
+    const keep = peers.scrollTop;
+    peers.replaceChildren(...list);
+    peers.scrollTop = keep;
+  }
+}
+
+$('#td-files').addEventListener('change', (e) => {
+  if (!e.target.matches('input[type=checkbox]')) return;
+  tdChosen = new Set([...document.querySelectorAll('#td-files input:checked')].map((cb) => Number(cb.dataset.index)));
+  e.target.closest('.td-row').classList.toggle('off', !e.target.checked);
+  $('#td-save').hidden = false;
+  $('#td-save').disabled = tdChosen.size === 0;
+  $('#td-save').textContent = tdChosen.size ? `احفظ الاختيار (${tdChosen.size} ملف)` : 'اختار ملف واحد على الأقل';
+});
+
+$('#td-save').addEventListener('click', async () => {
+  if (!tdChosen?.size) return;
+  $('#td-save').disabled = true;
+  try {
+    const d = await call('torrent_set_files', { id: tdId, files: [...tdChosen] });
+    tdChosen = null;
+    $('#td-save').hidden = true;
+    renderTorrentDetails(d);
+    toast('اتغيّر اختيار الملفات', 'ok');
+  } catch {
+    $('#td-save').disabled = false;
   }
 });
 
@@ -876,6 +1170,9 @@ $('#list').addEventListener('click', async (e) => {
       if (isLive(v) || v.torrent?.seeding) await call('pause_download', { id });
       else await call('resume_download', { id });
       break;
+    case 'details':
+      openTorrentDetails(id);
+      break;
     case 'open':
       await call('open_download', { id });
       break;
@@ -977,9 +1274,10 @@ $('#hash-copy').addEventListener('click', async () => {
 // Double-click a finished download to open it.
 $('#list').addEventListener('dblclick', (e) => {
   const row = e.target.closest('.row');
-  if (row && !e.target.closest('button') && items.get(row.dataset.id)?.status === 'completed') {
-    call('open_download', { id: row.dataset.id }).catch(() => {});
-  }
+  if (!row || e.target.closest('button')) return;
+  const v = items.get(row.dataset.id);
+  if (v?.status === 'completed') call('open_download', { id: row.dataset.id }).catch(() => {});
+  else if (v?.torrent) openTorrentDetails(v.id);
 });
 
 $('#limit-dialog form').addEventListener('submit', async (e) => {
@@ -1079,6 +1377,9 @@ $('#update-go').addEventListener('click', async () => {
     // Ignore events for rows the user already removed.
     if (items.has(event.payload.id) || ['connecting', 'queued'].includes(event.payload.status)) upsert(event.payload);
   });
+  showStats(await invoke('get_stats'));
+  await listen('stats', (event) => showStats(event.payload));
+  drawSpeed();
   await listen('after-done', (event) => startPowerCountdown(event.payload));
   await listen('video-request', (event) => openVideoDialog(event.payload.url));
   await listen('tools-progress', ({ payload: p }) => {

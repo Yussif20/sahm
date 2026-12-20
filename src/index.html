@@ -59,8 +59,23 @@
       <div class="head" id="list-head">
         <span id="list-title">كل التحميلات</span>
         <span class="grow"></span>
-        <span>السرعة الكلية</span>
-        <strong id="total-speed" dir="ltr">0 B/s</strong>
+        <label class="search">
+          <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m20 20-4.2-4.2"/></svg>
+          <input id="search" type="search" placeholder="دوّر في التحميلات (Ctrl+F)" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <div id="speed-panel">
+        <div class="graph">
+          <canvas id="speed-graph"></canvas>
+          <div class="now"><span>السرعة الكلية</span><strong id="total-speed" dir="ltr">0 B/s</strong></div>
+          <small class="peak" id="speed-peak" dir="ltr"></small>
+        </div>
+        <div class="totals" title="اللي اتحمّل بسهم">
+          <div><span>النهارده</span><b id="st-today" dir="ltr">0 B</b></div>
+          <div><span>الشهر ده</span><b id="st-month" dir="ltr">0 B</b></div>
+          <div><span>من الأول</span><b id="st-all" dir="ltr">0 B</b></div>
+          <div class="week" id="st-week" title="آخر 7 أيام"></div>
+        </div>
       </div>
       <main id="list" class="list"></main>
       <div id="empty" class="empty">
@@ -99,6 +114,9 @@
         <button class="icon-btn" data-act="toggle"></button>
         <button class="icon-btn" data-act="open" title="افتح الملف" aria-label="افتح الملف">
           <svg viewBox="0 0 24 24"><path d="M14 3h7v7M10 14 21 3M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
+        </button>
+        <button class="icon-btn" data-act="details" title="تفاصيل التورنت" aria-label="تفاصيل التورنت" hidden>
+          <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
         </button>
         <button class="icon-btn" data-act="verify" title="اتأكد إن الملف سليم" aria-label="اتأكد إن الملف سليم">
           <svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
@@ -250,6 +268,39 @@
         <button class="btn" type="button" data-close>إلغاء</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="td-dialog" class="wide">
+    <div class="td">
+      <div class="td-head">
+        <span class="badge archive">TOR</span>
+        <div class="td-title">
+          <h2 id="td-name" dir="auto"></h2>
+          <div class="bar"><div id="td-bar"></div></div>
+        </div>
+        <button class="icon-btn" type="button" data-close title="اقفل" aria-label="اقفل"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
+      </div>
+      <div class="td-grid">
+        <div><span>الحالة</span><b id="td-status"></b></div>
+        <div><span>اتحمّل</span><b id="td-done" dir="ltr"></b></div>
+        <div><span>سرعة التحميل</span><b id="td-down" dir="ltr"></b></div>
+        <div><span>سرعة الرفع</span><b id="td-up" dir="ltr"></b></div>
+        <div><span>رفعت للناس</span><b id="td-uploaded" dir="ltr"></b></div>
+        <div><span>الوقت الباقي</span><b id="td-eta"></b></div>
+        <div><span>بتحمّل من</span><b id="td-peers"></b></div>
+        <div><span>اتضاف</span><b id="td-added"></b></div>
+        <div class="wide"><span>الفولدر</span><b id="td-dir" dir="ltr"></b></div>
+        <div class="wide"><span>Info hash</span><b id="td-hash" dir="ltr" class="mono"></b></div>
+      </div>
+      <div class="td-tabs" role="tablist">
+        <button type="button" class="active" data-td-tab="files">الملفات <span id="td-files-n"></span></button>
+        <button type="button" data-td-tab="peers">الناس <span id="td-peers-n"></span></button>
+        <span class="grow"></span>
+        <button type="button" class="btn small primary" id="td-save" hidden>احفظ الاختيار</button>
+      </div>
+      <div class="td-table" id="td-files"></div>
+      <div class="td-table" id="td-peerlist" hidden></div>
+    </div>
   </dialog>
 
   <dialog id="settings-dialog" class="wide">

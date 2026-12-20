@@ -5,6 +5,7 @@ mod update;
 mod clipboard;
 mod hash;
 mod torrent;
+mod stats;
 
 use std::sync::Arc;
 
@@ -137,6 +138,39 @@ fn set_after_done(m: Mgr, action: AfterDone) {
 #[tauri::command]
 fn get_after_done(m: Mgr) -> AfterDone {
     m.after_done()
+}
+
+#[tauri::command]
+fn torrent_details(t: Tor, id: String) -> Result<torrent::TorrentDetails, String> {
+    t.need()?.details(&id)
+}
+
+#[tauri::command]
+async fn torrent_set_files(t: Tor<'_>, id: String, files: Vec<usize>) -> Result<torrent::TorrentDetails, String> {
+    t.need()?.set_files(&id, files).await
+}
+
+#[tauri::command]
+fn get_stats(s: State<Arc<stats::Stats>>) -> stats::Totals {
+    s.totals(&stats::last_days())
+}
+
+/// Adds up what every download and torrent fetched, once a second, for
+/// the daily numbers.
+fn count_bytes(app: AppHandle, m: Arc<Manager>, counter: Arc<stats::Stats>) {
+    tauri::async_runtime::spawn(async move {
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            let mut all: Vec<(String, u64)> = m.list().into_iter().map(|v| (v.rec.id, v.downloaded)).collect();
+            if let Some(t) = app.state::<TorrentSlot>().get() {
+                all.extend(t.list().into_iter().map(|v| (v.id, v.downloaded)));
+            }
+            let today = stats::last_days().pop().unwrap_or_default();
+            if counter.sample(&today, all) > 0 {
+                let _ = app.emit("stats", counter.totals(&stats::last_days()));
+            }
+        }
+    });
 }
 
 #[tauri::command]
@@ -372,6 +406,9 @@ pub fn run() {
             manager.resume_interrupted();
             app.manage(clipboard::Pending::default());
             app.manage(TorrentSlot::default());
+            let counter = Arc::new(stats::Stats::load(manager.data_dir().join("stats.json")));
+            app.manage(counter.clone());
+            count_bytes(app.handle().clone(), manager.clone(), counter);
             start_torrents(app.handle().clone(), manager.clone());
             clipboard::start(app.handle().clone(), manager.clone());
             app.manage(manager);
@@ -421,6 +458,9 @@ pub fn run() {
             clipboard_hash,
             torrent_info,
             add_torrent,
+            torrent_details,
+            torrent_set_files,
+            get_stats,
             pick_torrent_file,
         ])
         .build(tauri::generate_context!())
@@ -429,6 +469,9 @@ pub fn run() {
             if let RunEvent::Exit = event {
                 if let Some(m) = app.try_state::<Arc<Manager>>() {
                     m.save();
+                }
+                if let Some(s) = app.try_state::<Arc<stats::Stats>>() {
+                    s.save();
                 }
             }
         });
