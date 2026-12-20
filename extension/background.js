@@ -7,13 +7,18 @@ async function getSettings() {
   return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) };
 }
 
-async function sahmRunning() {
+// Sahm's answer to /ping, or null when it isn't running.
+async function sahmPing() {
   try {
     const r = await fetch(`${SAHM}/ping`, { signal: AbortSignal.timeout(1500) });
-    return r.ok;
+    return r.ok ? await r.json().catch(() => ({})) : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+async function sahmRunning() {
+  return !!(await sahmPing());
 }
 
 async function cookieHeader(url) {
@@ -117,15 +122,52 @@ function baseName(path) {
 }
 
 async function shouldTake(item) {
-  const settings = await getSettings();
-  if (!settings.enabled) return false;
   if (item.byExtensionId === chrome.runtime.id) return false;
   const url = item.finalUrl || item.url;
   // blob:, data: and file: downloads only exist inside the browser.
   if (!/^https?:/i.test(url)) return false;
+  const ping = await sahmPing();
+  if (!ping) return false;
+  // Sahm is waiting for a fresh link for a stopped download: hand over
+  // whatever the user clicks, whatever the size or the on/off switch.
+  if (ping.capturing) return true;
+  const settings = await getSettings();
+  if (!settings.enabled) return false;
   const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize;
-  if (size > 0 && size < settings.minSizeMB * 1024 * 1024) return false;
-  return sahmRunning();
+  return !(size > 0 && size < settings.minSizeMB * 1024 * 1024);
+}
+
+// ---------- "get the files on this page" ----------
+
+// Runs inside the page: its HTML as the user sees it now (after scripts and
+// logins), plus the media addresses only the DOM knows (currentSrc).
+function readPage() {
+  const extra = [...document.querySelectorAll('video, audio, source, img, a[href]')]
+    .map((e) => e.currentSrc || e.src || e.href)
+    .filter((u) => typeof u === 'string' && /^https?:/i.test(u));
+  const links = [...new Set(extra)].map((u) => `<a href="${u.replace(/"/g, '&quot;')}"></a>`).join('\n');
+  const html = document.documentElement.outerHTML;
+  return { title: document.title, html: `${html.slice(0, 10_000_000)}\n<!-- sahm -->\n${links}` };
+}
+
+async function grabPage(tabId, frameId, pageUrl) {
+  if (!/^https?:/i.test(pageUrl || '')) throw new Error('not a web page');
+  const [res] = await chrome.scripting.executeScript({
+    target: frameId ? { tabId, frameIds: [frameId] } : { tabId },
+    func: readPage,
+  });
+  const page = res?.result;
+  if (!page) throw new Error('could not read the page');
+  const cookies = await cookieHeader(pageUrl);
+  const r = await fetch(`${SAHM}/grab`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ pageUrl, title: page.title, html: page.html, cookies, userAgent: navigator.userAgent }),
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok || !data.ok) throw new Error(data.error || `HTTP ${r.status}`);
+  flashBadge('✓', '#36c98a');
 }
 
 // Decide before Chrome picks a file name, so no "Save as" dialog or partial
@@ -163,6 +205,11 @@ chrome.runtime.onInstalled.addListener(() => {
       contexts: ['video', 'audio', 'image'],
     });
     chrome.contextMenus.create({
+      id: 'sahm-grab',
+      title: 'هات كل الملفات اللي في الصفحة دي بسهم',
+      contexts: ['page', 'frame', 'link', 'image'],
+    });
+    chrome.contextMenus.create({
       id: 'sahm-page-video',
       title: 'حمّل الفيديو اللي في الصفحة دي بسهم',
       contexts: ['page', 'video', 'frame'],
@@ -170,7 +217,12 @@ chrome.runtime.onInstalled.addListener(() => {
   });
 });
 
-async function handleMenu(info) {
+async function handleMenu(info, tab) {
+  if (info.menuItemId === 'sahm-grab') {
+    // Inside an iframe: that frame's page; otherwise the tab's.
+    const inFrame = info.frameId && info.frameUrl;
+    return grabPage(tab.id, inFrame ? info.frameId : 0, inFrame ? info.frameUrl : info.pageUrl);
+  }
   if (info.menuItemId === 'sahm-page-video') {
     // Players hand the <video> a blob: URL; the page is what yt-dlp can read.
     const page = info.frameUrl && VIDEO_SITES.test(info.frameUrl) ? info.frameUrl : info.pageUrl;
@@ -192,8 +244,8 @@ async function handleMenu(info) {
   });
 }
 
-chrome.contextMenus.onClicked.addListener((info) => {
-  handleMenu(info).catch((e) => {
+chrome.contextMenus.onClicked.addListener((info, tab) => {
+  handleMenu(info, tab).catch((e) => {
     console.warn('Sahm did not take it:', e);
     flashBadge('!', '#ff5d6c');
   });
@@ -203,6 +255,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
   // The popup asks whether Sahm is running.
   if (msg === 'status') {
     sahmRunning().then(reply);
+    return true;
+  }
+  // The popup's "get the files on this page" button.
+  if (msg?.type === 'grab' && msg.tabId) {
+    grabPage(msg.tabId, 0, msg.url).then(() => reply({ ok: true }), (e) => reply({ ok: false, error: String(e.message || e) }));
     return true;
   }
   // The popup's "download this page's video" button.

@@ -21,3 +21,5 @@ input[type=checkbox] { width: 16px; height: 16px; accent-color: #4f8cff; }
 .grab { padding: 9px; border: 0; border-radius: 8px; background: #4f8cff; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
 .grab:hover { background: #2f6bea; }
 .grab:disabled { opacity: .6; cursor: default; }
+.grab.alt { background: #2a2046; border: 1px solid #453a6e; }
+.grab.alt:hover { background: #33285a; }

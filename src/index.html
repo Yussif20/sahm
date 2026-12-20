@@ -46,6 +46,12 @@
       </div>
       <div id="schedule-note" class="sched" hidden></div>
 
+      <label class="frow limit-row" id="quick-limit-row" title="أقصى سرعة لكل التحميلات والتورنت مع بعض">
+        <svg viewBox="0 0 24 24"><path d="M12 14l4-4M3.3 17a9 9 0 1 1 17.4 0"/></svg>
+        <span class="nm">أقصى سرعة</span>
+        <select id="quick-limit" aria-label="أقصى سرعة لكل التحميلات"></select>
+      </label>
+
       <div id="update-card" class="update-card" hidden>
         <b>في نسخة جديدة من سهم</b>
         <span id="update-version" dir="ltr"></span>
@@ -278,9 +284,9 @@
     <form>
       <h2>رابط جديد للتحميل</h2>
       <p class="muted refresh-name" id="refresh-name" dir="auto"></p>
-      <div class="note">
-        <p>لو الرابط القديم انتهى أو بطّل يشتغل:</p>
-        <small>افتح الصفحة اللي حمّلت منها الملف تاني، وانسخ رابط التحميل الجديد والصقه هنا. سهم هيتأكد إنه نفس الملف ويكمّل من مكان ما وقف.</small>
+      <div class="note capture">
+        <p><i class="pulse"></i> سهم مستني الرابط من المتصفح</p>
+        <small>افتح الصفحة اللي حمّلت منها الملف تاني ودوس على رابط التحميل عادي، وسهم هيمسكه لوحده. أو انسخ الرابط الجديد والصقه هنا. في الحالتين سهم هيتأكد إنه نفس الملف ويكمّل من مكان ما وقف.</small>
       </div>
       <label>الرابط الجديد
         <input id="refresh-url" type="text" dir="ltr" placeholder="https://…" autocomplete="off" spellcheck="false">

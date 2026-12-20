@@ -389,11 +389,11 @@ function isVideoPage(url) {
   return VIDEO_SITES.test(url);
 }
 
-async function addUrls(urls, dir, connections) {
+async function addUrls(urls, dir, connections, headersOf = () => null) {
   let added = 0;
   for (const url of urls) {
     try {
-      upsert(await call('add_download', { url, dir: dir || null, connections: connections || null }));
+      upsert(await call('add_download', { url, dir: dir || null, connections: connections || null, headers: headersOf(url) }));
       added++;
     } catch { /* toast already shown */ }
   }
@@ -586,6 +586,22 @@ $('#torrent-dialog form').addEventListener('submit', async (e) => {
   }
 });
 
+// ---------- quick speed limit (side pane) ----------
+
+function renderQuickLimit() {
+  fillSelect($('#quick-limit'), LIMIT_CHOICES, (b) => (b ? `${fmtBytes(b)}/s` : 'من غير حد'), settings.globalLimit);
+  $('#quick-limit-row').classList.toggle('on', settings.globalLimit > 0);
+}
+
+$('#quick-limit').addEventListener('change', async () => {
+  const limit = Number($('#quick-limit').value);
+  try {
+    settings = await call('save_settings', { settings: { ...settings, globalLimit: limit } });
+    toast(limit ? `أقصى سرعة دلوقتي ${fmtBytes(limit)}/s` : 'شلت حد السرعة', 'ok');
+  } catch { /* toast shown */ }
+  renderQuickLimit();
+});
+
 // ---------- new link for a download ----------
 
 let refreshId = null;
@@ -606,6 +622,25 @@ async function openRefreshDialog(id) {
   $('#refresh-url').value = copied && copied !== v.url ? copied : '';
   $('#refresh-dialog').showModal();
   $('#refresh-url').focus();
+  // While this is open, the next download the browser hands over is the new link.
+  invoke('set_capture', { id }).catch(() => {});
+}
+
+$('#refresh-dialog').addEventListener('close', () => {
+  refreshId = null;
+  invoke('set_capture', { id: null }).catch(() => {});
+});
+
+function refreshCaptured({ ok, view, error }) {
+  if (!$('#refresh-dialog').open) return;
+  if (ok) {
+    upsert(view);
+    $('#refresh-dialog').close();
+    toast('سهم مسك الرابط الجديد من المتصفح وكمّل التحميل', 'ok');
+  } else {
+    $('#refresh-error').textContent = `${error}\nالمتصفح هيحمّل الرابط ده عادي. جرّب رابط تاني.`;
+    show('refresh-error', true);
+  }
 }
 
 $('#refresh-url').addEventListener('input', () => show('refresh-error', false));
@@ -636,44 +671,55 @@ let grabFiles = [];
 let grabKind = 'all';
 let grabRun = 0;
 const grabPicked = new Set();
+// Headers per file when the page came from the browser (its cookies...).
+let grabHeaders = null;
 
-async function openGrabDialog(url = '') {
+async function openGrabDialog(url = '', fromBrowser = false) {
   grabFiles = [];
   grabPicked.clear();
+  grabHeaders = null;
   ['grab-loading', 'grab-error', 'grab-result'].forEach((id) => show(id, false));
   $('#grab-go').disabled = true;
   $('#grab-go').textContent = 'حمّل';
   $('#grab-dir').value = settings.downloadDir;
-  if (!url) url = (await invoke('clipboard_link').catch(() => null)) || '';
+  if (!url && !fromBrowser) url = (await invoke('clipboard_link').catch(() => null)) || '';
   $('#grab-url').value = url;
   if (!$('#grab-dialog').open) $('#grab-dialog').showModal();
   $('#grab-url').focus();
   $('#grab-url').select();
 }
 
+function showGrabPage(page, fromBrowser) {
+  grabFiles = page.files;
+  grabPicked.clear();
+  grabKind = 'all';
+  $('#grab-filter').value = '';
+  $('#grab-title').textContent = page.title;
+  $('#grab-found').textContent = page.files.length ? `· لقيت ${page.files.length} ملف` : '';
+  if (!page.files.length) {
+    $('#grab-error-text').textContent = fromBrowser
+      ? 'ملقتش ملفات في الصفحة دي.'
+      : 'ملقتش ملفات في الصفحة دي. لو الصفحة محتاجة تسجيل دخول أو بتجيب ملفاتها بعد ما تفتح، افتحها في المتصفح ودوس كليك يمين ← "هات كل الملفات اللي في الصفحة دي بسهم".';
+    show('grab-error', true);
+  } else {
+    renderGrab();
+    show('grab-result', true);
+  }
+}
+
 async function fetchGrab() {
   const url = $('#grab-url').value.trim();
   if (!url) return;
   const run = ++grabRun;
+  grabHeaders = null;
   ['grab-error', 'grab-result'].forEach((id) => show(id, false));
+  $('#grab-loading p').textContent = 'بيقرا الصفحة ويشوف حجم كل ملف…';
   show('grab-loading', true);
   $('#grab-go').disabled = true;
   try {
     const page = await invoke('grab_page', { url });
     if (run !== grabRun) return;
-    grabFiles = page.files;
-    grabPicked.clear();
-    grabKind = 'all';
-    $('#grab-filter').value = '';
-    $('#grab-title').textContent = page.title;
-    $('#grab-found').textContent = page.files.length ? `· لقيت ${page.files.length} ملف` : '';
-    if (!page.files.length) {
-      $('#grab-error-text').textContent = 'ملقتش ملفات في الصفحة دي. لو الصفحة محتاجة تسجيل دخول أو بتحمّل الملفات بعد ما تفتح، سهم مش هيشوفها.';
-      show('grab-error', true);
-    } else {
-      renderGrab();
-      show('grab-result', true);
-    }
+    showGrabPage(page, false);
   } catch (err) {
     if (run !== grabRun) return;
     $('#grab-error-text').textContent = String(err);
@@ -780,7 +826,8 @@ $('#grab-dialog form').addEventListener('submit', async (e) => {
   const urls = grabFiles.filter((f) => grabPicked.has(f.url)).map((f) => f.url);
   if (!urls.length) return;
   $('#grab-go').disabled = true;
-  const added = await addUrls(urls, $('#grab-dir').value.trim());
+  const headers = grabHeaders;
+  const added = await addUrls(urls, $('#grab-dir').value.trim(), null, (u) => headers?.get(u) || null);
   $('#grab-dialog').close();
   if (added) toast(`اتضاف ${added} ملف للتحميل`, 'ok');
 });
@@ -1280,6 +1327,7 @@ $('#settings-dialog form').addEventListener('submit', async (e) => {
       },
     });
     renderScheduleNote();
+    renderQuickLimit();
     $('#settings-dialog').close();
     toast('اتحفظت الإعدادات', 'ok');
   } catch { /* toast shown */ }
@@ -1581,6 +1629,22 @@ $('#update-go').addEventListener('click', async () => {
     if (items.has(event.payload.id) || ['connecting', 'queued'].includes(event.payload.status)) upsert(event.payload);
   });
   showStats(await invoke('get_stats'));
+  renderQuickLimit();
+  await listen('refresh-captured', (event) => refreshCaptured(event.payload));
+  await listen('grab-started', ({ payload }) => {
+    const run = ++grabRun;
+    openGrabDialog(payload.url, true).then(() => {
+      if (run !== grabRun) return;
+      $('#grab-loading p').textContent = 'سهم قرا الصفحة من المتصفح، وبيشوف حجم كل ملف…';
+      show('grab-loading', true);
+    });
+  });
+  await listen('grab-result', ({ payload }) => {
+    if (!$('#grab-dialog').open) return;
+    show('grab-loading', false);
+    showGrabPage(payload.page, true);
+    grabHeaders = new Map(payload.headers.map((h) => [h.url, h.headers]));
+  });
   await listen('stats', (event) => showStats(event.payload));
   drawSpeed();
   await listen('after-done', (event) => startPowerCountdown(event.payload));
@@ -1592,7 +1656,7 @@ $('#update-go').addEventListener('click', async () => {
     });
   });
   // "Stop watching" on the clipboard card changes a setting from outside.
-  await listen('settings-changed', (event) => { settings = event.payload; });
+  await listen('settings-changed', (event) => { settings = event.payload; renderQuickLimit(); });
   await listen('torrent-request', (event) => openTorrentDialog(event.payload.source));
   // A .torrent file dropped on the window.
   await listen('tauri://drag-drop', (event) => {

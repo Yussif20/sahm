@@ -49,8 +49,9 @@ fn add_download(
     url: String,
     dir: Option<String>,
     connections: Option<usize>,
+    headers: Option<Vec<(String, String)>>,
 ) -> Result<View, String> {
-    m.inner().add(AddRequest { url, dir, connections, ..Default::default() })
+    m.inner().add(AddRequest { url, dir, connections, headers: headers.unwrap_or_default(), ..Default::default() })
 }
 
 #[tauri::command]
@@ -154,7 +155,14 @@ async fn torrent_set_files(t: Tor<'_>, id: String, files: Vec<usize>) -> Result<
 /// Gives a download a new link (the old one expired).
 #[tauri::command]
 async fn refresh_url(m: Mgr<'_>, id: String, url: String) -> Result<View, String> {
-    m.inner().refresh_url(&id, &url).await
+    m.inner().refresh_url(&id, &url, Vec::new()).await
+}
+
+/// The "new link" window opened (`id`) or closed (None): while open, the
+/// next download from the browser is that download's new link.
+#[tauri::command]
+fn set_capture(c: State<server::Capture>, id: Option<String>) {
+    *c.0.lock().unwrap() = id;
 }
 
 /// Lists the files a web page links to.
@@ -428,6 +436,7 @@ pub fn run() {
             manager.resume_interrupted();
             app.manage(clipboard::Pending::default());
             app.manage(TorrentSlot::default());
+            app.manage(server::Capture::default());
             let counter = Arc::new(stats::Stats::load(manager.data_dir().join("stats.json")));
             app.manage(counter.clone());
             count_bytes(app.handle().clone(), manager.clone(), counter);
@@ -484,6 +493,7 @@ pub fn run() {
             torrent_set_files,
             get_stats,
             refresh_url,
+            set_capture,
             clipboard_link,
             grab_page,
             pick_torrent_file,

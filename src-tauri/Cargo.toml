@@ -1,6 +1,6 @@
 [package]
 name = "sahm"
-version = "0.13.0"
+version = "0.14.0"
 description = "Sahm - fast multi-connection download manager"
 edition = "2021"
 
@@ -43,6 +43,7 @@ bytes = "1.12.2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "native-tls"] }
 
 [profile.release]
 lto = true
@@ -51,3 +52,8 @@ strip = true
 
 [target."cfg(windows)".dependencies]
 clipboard-win = "5.5.0"
+
+# Debug builds: no debug info for dependencies. With all of it the test
+# binary's PDB grows past the linker's limit (LNK1318).
+[profile.dev.package."*"]
+debug = false

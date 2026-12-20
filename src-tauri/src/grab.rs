@@ -71,9 +71,31 @@ pub async fn grab(client: &Client, url: &str) -> Result<Page, String> {
         }
     }
     let html = String::from_utf8_lossy(&body);
-    let mut files = find_files(&html, &final_url);
-    fill_sizes(client, &mut files).await;
-    Ok(Page { title: title(&html).unwrap_or_else(|| final_url.host_str().unwrap_or("").to_string()), url: final_url.to_string(), files })
+    Ok(from_html(client, &html, &final_url, None, &[]).await)
+}
+
+/// A page the browser already has open (sent by the extension, so pages
+/// behind a login work too). `headers` (cookies, user agent, referer) go
+/// with the size checks; cookies only to the page's own site.
+pub async fn from_html(client: &Client, html: &str, page: &Url, title_hint: Option<&str>, headers: &[(String, String)]) -> Page {
+    let mut files = find_files(html, page);
+    fill_sizes(client, &mut files, page, headers).await;
+    let title = title_hint
+        .map(|t| t.trim().to_string())
+        .filter(|t| !t.is_empty())
+        .or_else(|| title(html))
+        .unwrap_or_else(|| page.host_str().unwrap_or("").to_string());
+    Page { title, url: page.to_string(), files }
+}
+
+/// The headers to send for `file`: cookies only to the site they came from.
+pub fn headers_for(file: &str, page: &Url, headers: &[(String, String)]) -> Vec<(String, String)> {
+    let same_site = Url::parse(file).ok().and_then(|u| u.host_str().map(str::to_string)) == page.host_str().map(str::to_string);
+    headers
+        .iter()
+        .filter(|(k, _)| same_site || !k.eq_ignore_ascii_case("cookie"))
+        .cloned()
+        .collect()
 }
 
 /// Every file the page links to or embeds, first appearance first.
@@ -252,11 +274,15 @@ fn decode_entities(s: &str) -> String {
 }
 
 /// Asks each server for the file's size (a one-byte request), 8 at a time.
-async fn fill_sizes(client: &Client, files: &mut [Found]) {
+async fn fill_sizes(client: &Client, files: &mut [Found], page: &Url, headers: &[(String, String)]) {
     let urls: Vec<(usize, String)> = files.iter().take(MAX_SIZES).map(|f| f.url.clone()).enumerate().collect();
     let sizes: Vec<(usize, Option<u64>)> = futures_util::stream::iter(urls)
         .map(|(i, url)| async move {
-            let req = client.get(&url).header(USER_AGENT, BROWSER_UA).header(RANGE, "bytes=0-0").send();
+            let mut req = client.get(&url).header(USER_AGENT, BROWSER_UA).header(RANGE, "bytes=0-0");
+            for (k, v) in headers_for(&url, page, headers) {
+                req = req.header(k.as_str(), v.as_str());
+            }
+            let req = req.send();
             let size = match tokio::time::timeout(Duration::from_secs(8), req).await {
                 Ok(Ok(resp)) if resp.status() == StatusCode::PARTIAL_CONTENT => resp
                     .headers()
@@ -307,6 +333,14 @@ mod tests {
         assert_eq!(files[8].url, "https://cdn.example.net/big.zip");
         assert_eq!((files[0].kind, files[1].kind, files[3].kind), ("Programs", "Music", "Pictures"));
         assert_eq!(title(html).as_deref(), Some("My & Page"));
+    }
+
+    #[test]
+    fn cookies_stay_on_their_site() {
+        let page = Url::parse("https://site.com/p").unwrap();
+        let h = vec![("Cookie".to_string(), "a=1".to_string()), ("Referer".to_string(), "https://site.com/p".to_string())];
+        assert_eq!(headers_for("https://site.com/f.zip", &page, &h).len(), 2);
+        assert_eq!(headers_for("https://cdn.other.net/f.zip", &page, &h), vec![h[1].clone()]);
     }
 
     #[test]

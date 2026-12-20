@@ -765,11 +765,13 @@ impl<R: Runtime> Manager<R> {
     /// Gives a download a fresh link (the old one expired) and carries on
     /// from where it stopped. The new link must be for the same file: when
     /// both sizes are known they have to match.
-    pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str) -> Result<View, String> {
+    /// `headers`: the browser's, when the new link came from it (cookies...).
+    pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str, new_headers: Vec<(String, String)>) -> Result<View, String> {
         let task = self.get(id)?;
         let url = check_url(url)?;
         let downloaded = task.view().downloaded;
-        let (old_total, headers, is_video, done) = {
+        let new_headers = clean_headers(new_headers);
+        let (old_total, old_headers, is_video, done) = {
             let r = task.rec.lock().unwrap();
             (r.total, r.headers.clone(), r.video.is_some(), r.status == Status::Completed)
         };
@@ -779,6 +781,7 @@ impl<R: Runtime> Manager<R> {
         if is_video {
             return Err("الفيديوهات سهم بيجيب لها رابط جديد لوحده. دوس كمّل بس".into());
         }
+        let headers = if new_headers.is_empty() { old_headers } else { new_headers };
         let probe = self.probe(&url, &headers).await?;
         if let (Some(old), Some(new)) = (old_total, probe.total) {
             if old != new {
@@ -805,6 +808,7 @@ impl<R: Runtime> Manager<R> {
         {
             let mut r = task.rec.lock().unwrap();
             r.url = url;
+            r.headers = headers;
             if r.total.is_none() {
                 r.total = probe.total;
             }
@@ -2328,13 +2332,13 @@ mod tests {
         }
         let before = view().downloaded;
 
-        let wrong = tauri::async_runtime::block_on(m.refresh_url(&id, "https://proof.ovh.net/files/10Mb.dat"));
+        let wrong = tauri::async_runtime::block_on(m.refresh_url(&id, "https://proof.ovh.net/files/10Mb.dat", vec![]));
         let err = wrong.err().expect("a link to another file must be refused");
         println!("other file: {err}");
         assert!(err.contains("لملف تاني"));
 
         let fresh = format!("{url}?fresh=1");
-        let v = tauri::async_runtime::block_on(m.refresh_url(&id, &fresh)).unwrap();
+        let v = tauri::async_runtime::block_on(m.refresh_url(&id, &fresh, vec![])).unwrap();
         assert_eq!(v.rec.url, fresh);
         assert!(v.downloaded >= before, "kept what was downloaded: {} < {before}", v.downloaded);
         while view().rec.status != Status::Completed {
