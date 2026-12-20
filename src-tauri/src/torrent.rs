@@ -9,7 +9,8 @@
 //! Sahm only downloads: it does not listen for incoming peers (no firewall
 //! prompt, no open port) and stops sharing once a torrent is complete.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::num::NonZeroU32;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -55,11 +56,32 @@ pub struct TorrentRequest {
 
 /// Sahm's own notes on a torrent, kept by info hash.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", default)]
 struct Meta {
     source: String,
     created_at: u64,
     finished_at: Option<u64>,
+    /// Waiting for a free slot or the schedule (librqbit has it paused).
+    queued: bool,
+}
+
+/// What torrents need from the rest of Sahm: the shared queue, the
+/// schedule, the speed cap and the settings.
+pub trait Host: Send + Sync + 'static {
+    /// Queued work may start now (the schedule, when on, is open).
+    fn queue_open(&self) -> bool;
+    /// The schedule has an end time, so closing it sends running work back to the queue.
+    fn schedule_ends(&self) -> bool;
+    fn max_active(&self) -> usize;
+    /// Other downloads running now, and their combined speed.
+    fn others(&self) -> (usize, u64);
+    /// Bytes per second for everything together, 0 = unlimited.
+    fn global_limit(&self) -> u64;
+    /// Keep sharing finished torrents, and the upload cap (0 = unlimited).
+    fn seed(&self) -> (bool, u64);
+    /// Torrents downloading, whether any are downloading or queued, and the
+    /// one that just finished (if any).
+    fn report(&self, active: usize, busy: bool, finished: Option<&TorrentView>);
 }
 
 /// A torrent as a row: the same fields the list uses for any download.
@@ -93,6 +115,10 @@ pub struct TorrentLive {
     pub selected: usize,
     /// Seconds, when librqbit can tell.
     pub eta: Option<u64>,
+    /// Finished and still sharing with others.
+    pub seeding: bool,
+    pub upload_speed: u64,
+    pub uploaded: u64,
 }
 
 pub struct Torrents {
@@ -101,6 +127,7 @@ pub struct Torrents {
     meta: Mutex<HashMap<String, Meta>>,
     /// .torrent contents fetched for the add dialog, until the user decides.
     pending: Mutex<HashMap<String, (bytes::Bytes, String)>>,
+    host: Arc<dyn Host>,
 }
 
 fn now() -> u64 {
@@ -111,7 +138,7 @@ fn now() -> u64 {
 }
 
 impl Torrents {
-    pub async fn start(data_dir: &Path, download_dir: PathBuf) -> anyhow::Result<Arc<Self>> {
+    pub async fn start(data_dir: &Path, download_dir: PathBuf, host: Arc<dyn Host>) -> anyhow::Result<Arc<Self>> {
         let dir = data_dir.join("torrents");
         std::fs::create_dir_all(&dir)?;
         let opts = SessionOptions {
@@ -133,7 +160,7 @@ impl Torrents {
             .ok()
             .and_then(|b| serde_json::from_slice(&b).ok())
             .unwrap_or_default();
-        Ok(Arc::new(Self { session, dir, meta: Mutex::new(meta), pending: Mutex::new(HashMap::new()) }))
+        Ok(Arc::new(Self { session, dir, meta: Mutex::new(meta), pending: Mutex::new(HashMap::new()), host }))
     }
 
     fn save_meta(&self) {
@@ -193,7 +220,11 @@ impl Torrents {
             .remove(&req.key)
             .ok_or_else(|| "افتح التورنت تاني".to_string())?;
         let dir = req.dir.filter(|d| !d.trim().is_empty()).unwrap_or_else(|| default_dir.to_string());
+        // Like any download: straight away if there is room, else the queue.
+        let start_now =
+            self.host.queue_open() && self.host.others().0 + self.active() < self.host.max_active().max(1);
         let opts = AddTorrentOptions {
+            paused: !start_now,
             only_files: (!req.files.is_empty()).then_some(req.files),
             output_folder: Some(dir),
             overwrite: true,
@@ -205,7 +236,7 @@ impl Torrents {
         self.meta
             .lock()
             .unwrap()
-            .insert(hash.clone(), Meta { source, created_at: now(), finished_at: None });
+            .insert(hash.clone(), Meta { source, created_at: now(), finished_at: None, queued: !start_now });
         self.save_meta();
         Ok(self.view(&handle))
     }
@@ -217,16 +248,40 @@ impl Torrents {
             .ok_or_else(|| "التورنت ده مش موجود".to_string())
     }
 
+    fn all(&self) -> Vec<Arc<ManagedTorrent>> {
+        self.session.with_torrents(|all| all.map(|(_, t)| t.clone()).collect())
+    }
+
+    /// Torrents downloading now (not paused, queued or finished).
+    fn active(&self) -> usize {
+        self.all().iter().filter(|t| !t.is_paused() && !t.stats().finished).count()
+    }
+
+    fn set_queued(&self, t: &ManagedTorrent, queued: bool) {
+        let hash = t.info_hash().as_string();
+        let changed = {
+            let mut meta = self.meta.lock().unwrap();
+            let m = meta.entry(hash).or_default();
+            std::mem::replace(&mut m.queued, queued) != queued
+        };
+        if changed {
+            self.save_meta();
+        }
+    }
+
     pub async fn pause(&self, id: &str) -> Result<TorrentView, String> {
         let t = self.find(id)?;
+        self.set_queued(&t, false);
         if !t.is_paused() {
             self.session.pause(&t).await.map_err(|e| explain(&e))?;
         }
         Ok(self.view(&t))
     }
 
+    /// Starts now, without waiting for the queue (like other downloads).
     pub async fn resume(&self, id: &str) -> Result<TorrentView, String> {
         let t = self.find(id)?;
+        self.set_queued(&t, false);
         if t.is_paused() {
             self.session.unpause(&t).await.map_err(|e| explain(&e))?;
         }
@@ -264,8 +319,7 @@ impl Torrents {
     }
 
     pub fn list(&self) -> Vec<TorrentView> {
-        let all: Vec<_> = self.session.with_torrents(|all| all.map(|(_, t)| t.clone()).collect());
-        all.iter().map(|t| self.view(t)).collect()
+        self.all().iter().map(|t| self.view(t)).collect()
     }
 
     fn view(&self, t: &Arc<ManagedTorrent>) -> TorrentView {
@@ -280,10 +334,13 @@ impl Torrents {
         let speed = stats.live.as_ref().map_or(0, |l| l.download_speed.as_bytes());
         let left = stats.total_bytes.saturating_sub(stats.progress_bytes);
         let eta = (speed > 0 && left > 0).then(|| left / speed);
+        let paused = t.is_paused();
         let status = if stats.error.is_some() {
             "failed"
         } else if stats.finished {
             "completed"
+        } else if paused && meta.queued {
+            "queued"
         } else {
             match stats.state {
                 TorrentStatsState::Paused => "paused",
@@ -317,53 +374,125 @@ impl Torrents {
             segments: Vec::new(),
             connections: peers,
             speed_limit: 0,
-            torrent: TorrentLive { peers, files, selected, eta },
+            torrent: TorrentLive {
+                peers,
+                files,
+                selected,
+                eta,
+                seeding: stats.finished && !paused && stats.error.is_none(),
+                upload_speed: stats.live.as_ref().map_or(0, |l| l.upload_speed.as_bytes()),
+                uploaded: stats.uploaded_bytes,
+            },
         }
     }
 
-    /// Sends every torrent's progress to the window once a second, and stops
-    /// sharing a torrent once it is complete.
-    pub fn watch(self: &Arc<Self>, app: AppHandle, on_finish: impl Fn(&TorrentView) + Send + 'static) {
+    /// Runs once a second: sends progress to the window, starts queued
+    /// torrents when there is room, follows the schedule and speed cap, and
+    /// stops sharing finished torrents (unless the user wants to share).
+    pub fn watch(self: &Arc<Self>, app: AppHandle) {
         let me = self.clone();
         tauri::async_runtime::spawn(async move {
-            let mut last: HashMap<String, (&'static str, u64)> = HashMap::new();
+            let mut last: HashMap<String, (&'static str, u64, u64)> = HashMap::new();
+            let mut was_open: Option<bool> = None;
+            let mut caps = (None, None);
             loop {
                 tokio::time::sleep(Duration::from_secs(1)).await;
-                let all: Vec<_> = me.session.with_torrents(|all| all.map(|(_, t)| t.clone()).collect());
-                let mut seen = HashSet::new();
-                for t in all {
-                    let mut view = me.view(&t);
-                    seen.insert(view.id.clone());
-                    if view.status == "completed" && !t.is_paused() {
-                        // Done: stop uploading to others.
-                        let _ = me.session.pause(&t).await;
-                        let hash = t.info_hash().as_string();
-                        let first = {
-                            let mut meta = me.meta.lock().unwrap();
-                            let m = meta.entry(hash).or_default();
-                            let first = m.finished_at.is_none();
-                            if first {
-                                m.finished_at = Some(now());
-                            }
-                            first
-                        };
-                        if first {
-                            me.save_meta();
-                            view = me.view(&t);
-                            on_finish(&view);
-                        }
-                    }
-                    let key = (view.status, view.downloaded);
-                    let changed = last.get(&view.id) != Some(&key) || view.status == "downloading";
-                    if changed {
+                for view in me.tick(&mut was_open, &mut caps).await {
+                    let key = (view.status, view.downloaded, view.torrent.uploaded);
+                    if last.get(&view.id) != Some(&key) || view.status == "downloading" || view.torrent.seeding {
                         last.insert(view.id.clone(), key);
                         let _ = app.emit("download", &view);
                     }
                 }
-                last.retain(|id, _| seen.contains(id));
             }
         });
     }
+
+    async fn tick(
+        &self,
+        was_open: &mut Option<bool>,
+        caps: &mut (Option<NonZeroU32>, Option<NonZeroU32>),
+    ) -> Vec<TorrentView> {
+        let host = &self.host;
+        let open = host.queue_open();
+        let (others, others_speed) = host.others();
+        let (seed, up_limit) = host.seed();
+
+        // Speed caps. The global cap is shared with other downloads: torrents
+        // get what those leave (never less than a tenth, so they don't stall).
+        let global = host.global_limit();
+        let down = (global > 0).then(|| global.saturating_sub(others_speed).max(global / 10));
+        let want = (to_bps(down), to_bps((up_limit > 0).then_some(up_limit)));
+        if want != *caps {
+            self.session.ratelimits.set_download_bps(want.0);
+            self.session.ratelimits.set_upload_bps(want.1);
+            *caps = want;
+        }
+
+        // The schedule just closed: running torrents go back to the queue.
+        let closing = *was_open == Some(true) && !open && host.schedule_ends();
+        *was_open = Some(open);
+
+        let all = self.all();
+        let mut finished = None;
+        let mut queued = Vec::new();
+        let mut active = 0;
+        for t in &all {
+            let stats = t.stats();
+            let paused = t.is_paused();
+            if stats.finished {
+                if !paused && !seed {
+                    let _ = self.session.pause(t).await;
+                }
+                let hash = t.info_hash().as_string();
+                let first = {
+                    let mut meta = self.meta.lock().unwrap();
+                    let m = meta.entry(hash).or_default();
+                    m.queued = false;
+                    m.finished_at.is_none().then(|| m.finished_at = Some(now())).is_some()
+                };
+                if first {
+                    self.save_meta();
+                    finished = Some(t.clone());
+                }
+            } else if !paused && stats.error.is_none() {
+                if closing {
+                    let _ = self.session.pause(t).await;
+                    self.set_queued(t, true);
+                    queued.push(t.clone());
+                } else {
+                    active += 1;
+                }
+            } else if paused && self.meta.lock().unwrap().get(&t.info_hash().as_string()).is_some_and(|m| m.queued) {
+                queued.push(t.clone());
+            }
+        }
+
+        // Start queued torrents, oldest first, while there is room.
+        if open && !closing {
+            queued.sort_by_key(|t| self.meta.lock().unwrap().get(&t.info_hash().as_string()).map_or(0, |m| m.created_at));
+            let room = host.max_active().max(1).saturating_sub(others + active);
+            let start: Vec<_> = queued.drain(..room.min(queued.len())).collect();
+            for t in start {
+                self.set_queued(&t, false);
+                if self.session.unpause(&t).await.is_ok() {
+                    active += 1;
+                } else {
+                    self.set_queued(&t, true);
+                    queued.push(t);
+                }
+            }
+        }
+
+        let views: Vec<_> = all.iter().map(|t| self.view(t)).collect();
+        let done = finished.map(|t| self.view(&t));
+        host.report(active, active > 0 || !queued.is_empty(), done.as_ref());
+        views
+    }
+}
+
+fn to_bps(v: Option<u64>) -> Option<NonZeroU32> {
+    v.and_then(|b| NonZeroU32::new(b.min(u32::MAX as u64) as u32))
 }
 
 fn explain(e: &anyhow::Error) -> String {
@@ -389,6 +518,100 @@ fn explain_text(e: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    /// Stands in for the rest of Sahm.
+    #[derive(Default)]
+    struct TestHost {
+        max: AtomicUsize,
+        closed: AtomicBool,
+        last: Mutex<(usize, bool)>,
+    }
+
+    impl Host for TestHost {
+        fn queue_open(&self) -> bool {
+            !self.closed.load(Ordering::SeqCst)
+        }
+        fn schedule_ends(&self) -> bool {
+            true
+        }
+        fn max_active(&self) -> usize {
+            self.max.load(Ordering::SeqCst)
+        }
+        fn others(&self) -> (usize, u64) {
+            (0, 0)
+        }
+        fn global_limit(&self) -> u64 {
+            0
+        }
+        fn seed(&self) -> (bool, u64) {
+            (false, 0)
+        }
+        fn report(&self, active: usize, busy: bool, _: Option<&TorrentView>) {
+            *self.last.lock().unwrap() = (active, busy);
+        }
+    }
+
+    fn host(max: usize) -> Arc<TestHost> {
+        let h = TestHost::default();
+        h.max.store(max, Ordering::SeqCst);
+        Arc::new(h)
+    }
+
+    /// Queue and schedule with two real torrents (Debian netinst and the
+    /// Debian DVD's first disc), without downloading much: one slot, so the
+    /// second waits; closing the schedule queues the first too.
+    #[tokio::test(flavor = "multi_thread")]
+    #[ignore]
+    async fn live_torrent_queue() {
+        let urls = [
+            "https://cdimage.debian.org/debian-cd/current/amd64/bt-cd/debian-13.8.0-amd64-netinst.iso.torrent",
+            "https://cdimage.debian.org/debian-cd/current/amd64/bt-dvd/debian-13.8.0-amd64-DVD-1.iso.torrent",
+        ];
+        let base = std::env::temp_dir().join(format!("sahm-torrent-{}", uuid::Uuid::new_v4()));
+        let out = base.join("out");
+        std::fs::create_dir_all(&out).unwrap();
+        let h = host(1);
+        let t = Torrents::start(&base.join("data"), out.clone(), h.clone()).await.unwrap();
+        let mut ids = Vec::new();
+        for url in urls {
+            let info = t.inspect(url).await.unwrap();
+            let v = t.add(TorrentRequest { key: info.key, files: vec![], dir: None }, &out.to_string_lossy()).await.unwrap();
+            ids.push(v.id);
+        }
+        let status = |id: &str| t.list().into_iter().find(|v| v.id == id).unwrap().status;
+        assert_ne!(status(&ids[0]), "queued");
+        assert_eq!(status(&ids[1]), "queued");
+
+        let (mut open, mut caps) = (None, (None, None));
+        t.tick(&mut open, &mut caps).await;
+        assert_eq!(*h.last.lock().unwrap(), (1, true));
+        assert_eq!(status(&ids[1]), "queued", "no room yet");
+
+        // Pausing the first frees its slot for the second.
+        t.pause(&ids[0]).await.unwrap();
+        t.tick(&mut open, &mut caps).await;
+        assert_eq!(status(&ids[0]), "paused");
+        assert_ne!(status(&ids[1]), "queued");
+
+        // The schedule closes: the running one goes back to the queue.
+        h.closed.store(true, Ordering::SeqCst);
+        t.tick(&mut open, &mut caps).await;
+        assert_eq!(status(&ids[1]), "queued");
+        assert_eq!(*h.last.lock().unwrap(), (0, true));
+
+        // It opens again: the queued one starts.
+        h.closed.store(false, Ordering::SeqCst);
+        t.tick(&mut open, &mut caps).await;
+        assert_ne!(status(&ids[1]), "queued");
+
+        for id in &ids {
+            t.remove(id, true).await.unwrap();
+        }
+        t.tick(&mut open, &mut caps).await;
+        assert_eq!(*h.last.lock().unwrap(), (0, false));
+        let _ = std::fs::remove_dir_all(base);
+    }
 
     /// Downloads the first 20 MB of Debian's netinst image through BitTorrent,
     /// then removes it. SAHM_TEST_TORRENT can point at another .torrent URL.
@@ -401,7 +624,7 @@ mod tests {
         let base = std::env::temp_dir().join(format!("sahm-torrent-{}", uuid::Uuid::new_v4()));
         let out = base.join("out");
         std::fs::create_dir_all(&out).unwrap();
-        let t = Torrents::start(&base.join("data"), out.clone()).await.unwrap();
+        let t = Torrents::start(&base.join("data"), out.clone(), host(3)).await.unwrap();
 
         let started = std::time::Instant::now();
         let info = t.inspect(&url).await.unwrap();

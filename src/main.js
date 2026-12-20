@@ -190,14 +190,17 @@ function render(v) {
     : `${fmtBytes(v.downloaded)} / ${fmtBytes(v.size)}`;
   el.querySelector('.pct').textContent = v.size && v.status !== 'completed'
     ? `${Math.min(100, (v.downloaded / v.size) * 100).toFixed(1)}%` : '';
-  el.querySelector('.speed').textContent = v.status === 'downloading' && !merging ? `${fmtBytes(v.speed)}/s` : '';
+  const seeding = !!v.torrent?.seeding;
+  el.querySelector('.speed').textContent = v.status === 'downloading' && !merging ? `${fmtBytes(v.speed)}/s`
+    : seeding ? `↑ ${fmtBytes(v.torrent.uploadSpeed)}/s` : '';
   const eta = v.status === 'downloading' && !merging && v.size && v.speed > 0
     ? fmtDuration(Math.max(0, v.size - v.downloaded) / v.speed) : '';
   el.querySelector('.eta').textContent = eta ? `باقي ${eta}` : '';
   const activeConns = v.segments.filter((s) => s.active && s.pos <= s.end).length;
   const stream = v.video && v.video.streams.length > 1 && !v.video.viaYtdlp
     ? ` · ${v.video.stage === 0 ? 'الصورة' : 'الصوت'}` : '';
-  el.querySelector('.conns').textContent = v.status !== 'downloading' || merging ? ''
+  el.querySelector('.conns').textContent = seeding ? `بيرفع للناس · رفعت ${fmtBytes(v.torrent.uploaded)}`
+    : v.status !== 'downloading' || merging ? ''
     : v.torrent ? `${v.torrent.peers} شخص` + (v.torrent.files > 1 ? ` · ${v.torrent.selected} من ${v.torrent.files} ملف` : '')
     : v.video?.viaYtdlp ? 'بيحمّل عن طريق yt-dlp'
       : (v.resumable ? `${activeConns} اتصال` : 'اتصال واحد (السيرفر مش بيدعم التقسيم)') + stream;
@@ -206,11 +209,17 @@ function render(v) {
   el.querySelector('.err').textContent = ['failed', 'waiting', 'completed'].includes(v.status) ? (v.error || '') : '';
 
   const toggle = el.querySelector('[data-act=toggle]');
-  toggle.hidden = v.status === 'completed';
+  // A finished torrent that is still sharing can be stopped from here.
+  toggle.hidden = v.status === 'completed' && !seeding;
   toggle.innerHTML = live ? ICON.pause : v.status === 'failed' ? ICON.retry : ICON.play;
   toggle.title = live ? 'إيقاف مؤقت' : v.status === 'failed' ? 'حاول تاني'
     : v.status === 'queued' ? 'ابدأ دلوقتي من غير ما يستنى' : 'كمّل';
   toggle.setAttribute('aria-label', toggle.title);
+  if (seeding) {
+    toggle.innerHTML = ICON.pause;
+    toggle.title = 'وقّف الرفع';
+    toggle.setAttribute('aria-label', toggle.title);
+  }
   el.querySelector('[data-act=open]').hidden = v.status !== 'completed';
   el.querySelector('[data-act=verify]').hidden = v.status !== 'completed';
   el.querySelector('[data-act=limit]').hidden = v.status === 'completed' || !!v.torrent;
@@ -744,6 +753,8 @@ $('#open-settings').addEventListener('click', () => {
   $('#set-sort').checked = settings.sortByType;
   $('#set-autoupdate').checked = settings.autoUpdate;
   $('#set-clipboard').checked = settings.watchClipboard;
+  $('#set-seed').checked = settings.torrentSeed;
+  fillSelect($('#set-upload'), LIMIT_CHOICES, limitLabel, settings.torrentUploadLimit);
   $('#update-status').textContent = '';
   $('#set-schedule').checked = settings.scheduleOn;
   $('#set-sched-start').value = settings.scheduleStart;
@@ -767,6 +778,8 @@ $('#settings-dialog form').addEventListener('submit', async (e) => {
         sortByType: $('#set-sort').checked,
         autoUpdate: $('#set-autoupdate').checked,
         watchClipboard: $('#set-clipboard').checked,
+        torrentSeed: $('#set-seed').checked,
+        torrentUploadLimit: Number($('#set-upload').value),
         scheduleOn: $('#set-schedule').checked,
         scheduleStart: $('#set-sched-start').value || '02:00',
         scheduleEnd: $('#set-sched-end').value,
@@ -860,7 +873,7 @@ $('#list').addEventListener('click', async (e) => {
   if (!v) return;
   switch (btn.dataset.act) {
     case 'toggle':
-      if (isLive(v)) await call('pause_download', { id });
+      if (isLive(v) || v.torrent?.seeding) await call('pause_download', { id });
       else await call('resume_download', { id });
       break;
     case 'open':

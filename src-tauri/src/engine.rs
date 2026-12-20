@@ -300,6 +300,10 @@ pub struct Settings {
     pub auto_update: bool,
     /// Offer to download links copied anywhere in Windows.
     pub watch_clipboard: bool,
+    /// Keep sharing finished torrents with others.
+    pub torrent_seed: bool,
+    /// Upload cap while sharing, bytes per second, 0 = unlimited.
+    pub torrent_upload_limit: u64,
 }
 
 impl Default for Settings {
@@ -320,6 +324,8 @@ impl Default for Settings {
             sort_by_type: true,
             auto_update: true,
             watch_clipboard: true,
+            torrent_seed: false,
+            torrent_upload_limit: 0,
         }
     }
 }
@@ -441,6 +447,10 @@ pub struct Manager<R: Runtime = Wry> {
     finished_any: AtomicBool,
     /// Bumped to cancel a pending sleep/shutdown countdown.
     after_token: AtomicU64,
+    /// Torrents downloading right now: they take queue slots too.
+    torrents_active: AtomicUsize,
+    /// Torrents downloading or waiting in the queue.
+    torrents_busy: AtomicBool,
 }
 
 impl<R: Runtime> Manager<R> {
@@ -490,6 +500,8 @@ impl<R: Runtime> Manager<R> {
             pump_lock: Mutex::new(()),
             after_done: Mutex::new(AfterDone::Nothing),
             finished_any: AtomicBool::new(false),
+            torrents_active: AtomicUsize::new(0),
+            torrents_busy: AtomicBool::new(false),
             after_token: AtomicU64::new(0),
         }))
     }
@@ -960,7 +972,8 @@ impl<R: Runtime> Manager<R> {
         }
         let _guard = self.pump_lock.lock().unwrap();
         let tasks = self.all_tasks();
-        let mut running = tasks.iter().filter(|t| t.stop.lock().unwrap().is_some()).count();
+        let mut running = tasks.iter().filter(|t| t.stop.lock().unwrap().is_some()).count()
+            + self.torrents_active.load(Ordering::SeqCst);
         let mut queued: Vec<(u64, Arc<Task>)> = tasks
             .into_iter()
             .filter_map(|t| {
@@ -1076,6 +1089,44 @@ impl<R: Runtime> Manager<R> {
         if reveal { platform::reveal(path) } else { platform::open(path) }
     }
 
+    // ---------- torrents (torrent.rs) share the queue and after-done ----------
+
+    /// Downloads (not torrents) running now.
+    pub fn running(&self) -> usize {
+        self.all_tasks().iter().filter(|t| t.stop.lock().unwrap().is_some()).count()
+    }
+
+    /// Combined speed of the running downloads (not torrents).
+    pub fn speed(&self) -> u64 {
+        self.all_tasks()
+            .iter()
+            .filter(|t| t.stop.lock().unwrap().is_some())
+            .map(|t| t.view().speed)
+            .sum()
+    }
+
+    /// Queued work may start now (the schedule, when on, is open).
+    pub fn queue_open(&self) -> bool {
+        let s = self.settings();
+        !s.schedule_on || in_window(&s, local_minutes())
+    }
+
+    /// The torrents' share of the queue. A torrent finishing (`finished`)
+    /// counts for the after-done action like any download.
+    pub fn torrents_report(self: &Arc<Self>, active: usize, busy: bool, finished: bool) {
+        let before = self.torrents_active.swap(active, Ordering::SeqCst);
+        let was_busy = self.torrents_busy.swap(busy, Ordering::SeqCst);
+        if finished {
+            self.finished_any.store(true, Ordering::SeqCst);
+        }
+        if active < before {
+            self.pump();
+        }
+        if (was_busy && !busy) || finished {
+            self.check_after_done();
+        }
+    }
+
     pub fn data_dir(&self) -> &Path {
         &self.data_dir
     }
@@ -1092,7 +1143,7 @@ impl<R: Runtime> Manager<R> {
                 let st = t.rec.lock().unwrap().status;
                 matches!(st, Status::Queued | Status::Waiting)
             }
-        });
+        }) || self.torrents_busy.load(Ordering::SeqCst);
         if busy {
             return;
         }

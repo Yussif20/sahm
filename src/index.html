@@ -266,7 +266,7 @@
         </div>
         <label class="srow"><span class="sl">عدد الاتصالات لكل تحميل<small>أكتر = أسرع غالباً، بس في سيرفرات بتمنع الاتصالات الكتير</small></span><select id="set-conns"></select></label>
         <label class="srow"><span class="sl">كام تحميل يشتغلوا في نفس الوقت<small>الباقي يستنى في الطابور ويبدأ لوحده</small></span><select id="set-max"></select></label>
-        <label class="srow"><span class="sl">أقصى سرعة لكل التحميلات مع بعض<small>عشان النت ما يقعش على باقي اللي في البيت</small></span><select id="set-limit"></select></label>
+        <label class="srow"><span class="sl">أقصى سرعة لكل التحميلات مع بعض<small>عشان النت ما يقعش على باقي اللي في البيت. التورنت داخل فيها.</small></span><select id="set-limit"></select></label>
         <label class="srow toggle"><span class="sl">رتّب الملفات في فولدرات حسب نوعها<small>Videos، Music، Programs، Compressed…</small></span><input type="checkbox" id="set-sort"><i class="sw"></i></label>
 
         <div class="head">الجدولة</div>
@@ -274,6 +274,10 @@
         <div class="srow schedule-times" id="schedule-times">
           <span class="sl">من <input type="time" id="set-sched-start"> لحد <input type="time" id="set-sched-end"><small>سيب "لحد" فاضي لو عايزه يكمّل لحد ما يخلص. ولو الوقت خلص والتحميل لسه شغال، هيرجع الطابور ويكمّل في الميعاد الجاي.</small></span>
         </div>
+
+        <div class="head">التورنت</div>
+        <label class="srow toggle"><span class="sl">كمّل ارفع للناس بعد ما التورنت يخلص<small>التورنت شغال بالمشاركة: اللي بتحمّل منهم بيستفيدوا لو رفعت ليهم شوية. وتقدر توقّف أي واحد من زرار الإيقاف بتاعه.</small></span><input type="checkbox" id="set-seed"><i class="sw"></i></label>
+        <label class="srow"><span class="sl">أقصى سرعة رفع للتورنت<small>عشان الرفع ما يبطّأش النت عندك</small></span><select id="set-upload"></select></label>
 
         <div class="head">عام</div>
         <label class="srow toggle"><span class="sl">راقب الروابط اللي بتنسخها<small>لما تنسخ رابط ملف أو فيديو في أي برنامج، يطلعلك كارت صغير جنب الساعة يسألك تحمّله</small></span><input type="checkbox" id="set-clipboard"><i class="sw"></i></label>

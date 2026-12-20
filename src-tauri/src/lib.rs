@@ -300,15 +300,48 @@ async fn pick_folder(app: AppHandle) -> Option<String> {
         .map(|p| p.to_string())
 }
 
+/// Torrents share the queue, the schedule, the speed cap and the
+/// after-done action with every other download.
+struct TorrentHost(Arc<Manager>);
+
+impl torrent::Host for TorrentHost {
+    fn queue_open(&self) -> bool {
+        self.0.queue_open()
+    }
+    fn schedule_ends(&self) -> bool {
+        let s = self.0.settings();
+        s.schedule_on && !s.schedule_end.trim().is_empty()
+    }
+    fn max_active(&self) -> usize {
+        self.0.settings().max_active
+    }
+    fn others(&self) -> (usize, u64) {
+        (self.0.running(), self.0.speed())
+    }
+    fn global_limit(&self) -> u64 {
+        self.0.settings().global_limit
+    }
+    fn seed(&self) -> (bool, u64) {
+        let s = self.0.settings();
+        (s.torrent_seed, s.torrent_upload_limit)
+    }
+    fn report(&self, active: usize, busy: bool, finished: Option<&torrent::TorrentView>) {
+        if let Some(v) = finished {
+            self.0.notify_text("خلص التورنت", &v.file_name);
+        }
+        self.0.torrents_report(active, busy, finished.is_some());
+    }
+}
+
 /// Starts the torrent session in the background, so a slow start (e.g.
 /// resuming big torrents) never holds up the window.
 fn start_torrents(app: AppHandle, manager: Arc<Manager>) {
     tauri::async_runtime::spawn(async move {
         let dir = std::path::PathBuf::from(manager.settings().download_dir);
-        match torrent::Torrents::start(manager.data_dir(), dir).await {
+        let host = Arc::new(TorrentHost(manager.clone()));
+        match torrent::Torrents::start(manager.data_dir(), dir, host).await {
             Ok(t) => {
-                let m = manager.clone();
-                t.watch(app.clone(), move |v| m.notify_text("خلص التورنت", &v.file_name));
+                t.watch(app.clone());
                 let _ = app.state::<TorrentSlot>().0.set(t);
             }
             Err(e) => eprintln!("torrents did not start: {e:#}"),
