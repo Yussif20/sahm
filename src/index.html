@@ -19,6 +19,7 @@
       </div>
       <button class="btn primary" type="submit">تحميل</button>
       <button class="btn" type="button" id="open-video" title="يوتيوب وفيسبوك وتيك توك ومواقع تانية كتير">فيديو</button>
+      <button class="btn" type="button" id="open-torrent" title="روابط magnet وملفات .torrent">تورنت</button>
       <button class="btn" type="button" id="open-add" title="روابط كتير وإعدادات التحميل">متقدم</button>
     </form>
     <button class="btn round" id="open-settings" title="الإعدادات" aria-label="الإعدادات">
@@ -198,6 +199,54 @@
       </div>
       <div class="dialog-actions">
         <button class="btn primary" type="submit" id="video-go" disabled>حمّل</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="torrent-dialog" class="wide">
+    <form>
+      <h2>تحميل تورنت</h2>
+      <div class="folder-pick">
+        <input id="torrent-src" type="text" dir="ltr" placeholder="الصق رابط magnet أو رابط ملف .torrent" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" id="torrent-fetch">هات الملفات</button>
+      </div>
+      <div class="torrent-or">
+        <span>أو</span>
+        <button class="btn small" type="button" id="torrent-file">افتح ملف .torrent من الجهاز</button>
+        <small class="muted">ممكن كمان تسحب ملف .torrent وترميه على سهم</small>
+      </div>
+      <div id="torrent-loading" class="note" hidden>
+        <p>بيدوّر على ناس شايلة التورنت ويجيب قايمة الملفات…</p>
+        <small class="muted">رابط الـ magnet ممكن ياخد لحد دقيقة أو اتنين لو التورنت مش مشهور.</small>
+      </div>
+      <div id="torrent-error" class="note error" hidden><p id="torrent-error-text"></p></div>
+      <div id="torrent-meta" hidden>
+        <div class="torrent-head">
+          <span class="badge archive">TOR</span>
+          <div>
+            <strong id="torrent-name" dir="auto"></strong>
+            <small id="torrent-size" class="muted"></small>
+          </div>
+        </div>
+        <div id="torrent-files-box">
+          <div class="playlist-bar">
+            <b id="torrent-count"></b>
+            <button class="btn small" type="button" id="torrent-all">اختار الكل</button>
+            <button class="btn small" type="button" id="torrent-none">شيل الكل</button>
+          </div>
+          <div id="torrent-files" class="playlist-items"></div>
+        </div>
+        <label>يتحفظ في
+          <div class="folder-pick">
+            <input id="torrent-dir" type="text" dir="ltr">
+            <button class="btn" type="button" data-pick="torrent-dir">اختار</button>
+          </div>
+        </label>
+        <small class="muted">سهم بيحمّل بس ومش بيرفع لحد بعد ما التحميل يخلص.</small>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit" id="torrent-go" disabled>حمّل</button>
         <button class="btn" type="button" data-close>إلغاء</button>
       </div>
     </form>

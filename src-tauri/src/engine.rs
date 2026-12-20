@@ -1037,6 +1037,21 @@ impl<R: Runtime> Manager<R> {
     }
 
     fn notify(&self, task: &Task, ok: bool) {
+        let rec = task.rec.lock().unwrap().clone();
+        let name = if rec.file_name.is_empty() {
+            rec.video.as_ref().map(|v| v.title.clone()).unwrap_or(rec.url.clone())
+        } else {
+            rec.file_name.clone()
+        };
+        if ok {
+            self.notify_text("خلص التحميل", &name);
+        } else {
+            self.notify_text("التحميل فشل", &format!("{name}\n{}", rec.error.unwrap_or_default()));
+        }
+    }
+
+    /// A Windows notification, unless turned off or Sahm is in front.
+    pub fn notify_text(&self, title: &str, body: &str) {
         if !self.settings().notify {
             return;
         }
@@ -1046,22 +1061,23 @@ impl<R: Runtime> Manager<R> {
                 return;
             }
         }
-        let rec = task.rec.lock().unwrap().clone();
-        let name = if rec.file_name.is_empty() {
-            rec.video.as_ref().map(|v| v.title.clone()).unwrap_or(rec.url.clone())
-        } else {
-            rec.file_name.clone()
-        };
-        let (title, body) = if ok {
-            ("خلص التحميل", name)
-        } else {
-            ("التحميل فشل", format!("{name}\n{}", rec.error.unwrap_or_default()))
-        };
         use tauri_plugin_notification::NotificationExt;
         if self.app.try_state::<tauri_plugin_notification::Notification<R>>().is_none() {
             return; // plugin not loaded (tests)
         }
         let _ = self.app.notification().builder().title(title).body(body).show();
+    }
+
+    /// Opens a file or folder, or shows it selected in Explorer.
+    pub fn open_path(&self, path: &Path, reveal: bool) -> Result<(), String> {
+        if !path.exists() {
+            return platform::open(path.parent().unwrap_or(path));
+        }
+        if reveal { platform::reveal(path) } else { platform::open(path) }
+    }
+
+    pub fn data_dir(&self) -> &Path {
+        &self.data_dir
     }
 
     /// Everything is done: sleep or shut down if the user asked for it,

@@ -1,6 +1,6 @@
 [package]
 name = "sahm"
-version = "0.9.0"
+version = "0.10.0"
 description = "Sahm - fast multi-connection download manager"
 edition = "2021"
 
@@ -36,6 +36,10 @@ tauri-plugin-updater = "2"
 sha2 = "0.11"
 sha1 = "0.11"
 md-5 = "0.11"
+# BitTorrent: magnet links and .torrent files (the engine behind the rqbit client).
+librqbit = { version = "9.1", default-features = false, features = ["default-tls"] }
+anyhow = "1.0.105"
+bytes = "1.12.2"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

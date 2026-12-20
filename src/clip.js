@@ -8,10 +8,15 @@ let link = null;
 
 function show(next) {
   link = next;
-  $('#clip-head').textContent = link.kind === 'video' ? 'نسخت رابط فيديو' : 'نسخت رابط تحميل';
-  $('#clip-name').textContent = link.kind === 'video' ? `فيديو من ${link.name}` : link.name;
+  const TEXT = {
+    video: ['نسخت رابط فيديو', `فيديو من ${link.name}`, 'اختار الجودة'],
+    torrent: ['نسخت رابط تورنت', link.name, 'اختار الملفات'],
+    file: ['نسخت رابط تحميل', link.name, 'حمّل بسهم'],
+  }[link.kind] || ['نسخت رابط', link.name, 'حمّل بسهم'];
+  $('#clip-head').textContent = TEXT[0];
+  $('#clip-name').textContent = TEXT[1];
   $('#clip-url').textContent = link.url;
-  $('#clip-go').textContent = link.kind === 'video' ? 'اختار الجودة' : 'حمّل بسهم';
+  $('#clip-go').textContent = TEXT[2];
   // Restart the countdown bar; it closes the card when it runs out.
   const bar = $('#clip-bar');
   bar.style.animation = 'none';

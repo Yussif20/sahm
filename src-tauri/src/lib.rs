@@ -4,6 +4,7 @@ mod server;
 mod update;
 mod clipboard;
 mod hash;
+mod torrent;
 
 use std::sync::Arc;
 
@@ -11,10 +12,33 @@ use engine::{AddRequest, AfterDone, Manager, PlaylistRequest, Settings, VideoReq
 use tauri::{AppHandle, Emitter, Manager as _, RunEvent, State};
 
 type Mgr<'a> = State<'a, Arc<Manager>>;
+type Tor<'a> = State<'a, TorrentSlot>;
+
+/// The torrent session, once it has started (it starts in the background).
+#[derive(Default)]
+pub struct TorrentSlot(std::sync::OnceLock<Arc<torrent::Torrents>>);
+
+impl TorrentSlot {
+    fn get(&self) -> Option<&Arc<torrent::Torrents>> {
+        self.0.get()
+    }
+    fn need(&self) -> Result<&Arc<torrent::Torrents>, String> {
+        self.get().ok_or_else(|| "التورنت لسه بيشتغل، جرّب كمان ثانية".to_string())
+    }
+}
+
+fn is_torrent(id: &str) -> bool {
+    id.starts_with(torrent::PREFIX)
+}
 
 #[tauri::command]
-fn list_downloads(m: Mgr) -> Vec<View> {
-    m.list()
+fn list_downloads(m: Mgr, t: Tor) -> Vec<serde_json::Value> {
+    let mut all: Vec<serde_json::Value> =
+        m.list().iter().filter_map(|v| serde_json::to_value(v).ok()).collect();
+    if let Some(t) = t.get() {
+        all.extend(t.list().iter().filter_map(|v| serde_json::to_value(v).ok()));
+    }
+    all
 }
 
 #[tauri::command]
@@ -53,18 +77,51 @@ async fn install_video_tools(m: Mgr<'_>) -> Result<video::ToolsStatus, String> {
 }
 
 #[tauri::command]
-fn pause_download(m: Mgr, id: String) -> Result<(), String> {
+async fn pause_download(m: Mgr<'_>, t: Tor<'_>, id: String) -> Result<(), String> {
+    if is_torrent(&id) {
+        return t.need()?.pause(&id).await.map(|_| ());
+    }
     m.pause(&id)
 }
 
 #[tauri::command]
-fn resume_download(m: Mgr, id: String) -> Result<(), String> {
+async fn resume_download(m: Mgr<'_>, t: Tor<'_>, id: String) -> Result<(), String> {
+    if is_torrent(&id) {
+        return t.need()?.resume(&id).await.map(|_| ());
+    }
     m.inner().resume(&id)
 }
 
 #[tauri::command]
-fn remove_download(m: Mgr, id: String, delete_file: bool) -> Result<(), String> {
+async fn remove_download(m: Mgr<'_>, t: Tor<'_>, id: String, delete_file: bool) -> Result<(), String> {
+    if is_torrent(&id) {
+        return t.need()?.remove(&id, delete_file).await;
+    }
     m.remove(&id, delete_file)
+}
+
+/// Reads a magnet link, .torrent link or .torrent file and lists its files.
+#[tauri::command]
+async fn torrent_info(t: Tor<'_>, source: String) -> Result<torrent::TorrentInfo, String> {
+    t.need()?.inspect(&source).await
+}
+
+#[tauri::command]
+async fn add_torrent(m: Mgr<'_>, t: Tor<'_>, torrent: torrent::TorrentRequest) -> Result<torrent::TorrentView, String> {
+    let dir = m.settings().download_dir;
+    t.need()?.add(torrent, &dir).await
+}
+
+#[tauri::command]
+async fn pick_torrent_file(app: AppHandle) -> Option<String> {
+    use tauri_plugin_dialog::DialogExt;
+    tauri::async_runtime::spawn_blocking(move || {
+        app.dialog().file().add_filter("Torrent", &["torrent"]).blocking_pick_file()
+    })
+    .await
+    .ok()
+    .flatten()
+    .map(|p| p.to_string())
 }
 
 #[tauri::command]
@@ -164,6 +221,11 @@ fn clip_accept(app: AppHandle, m: Mgr, url: String, kind: String) -> Result<(), 
         server::show_window(&app);
         let _ = app.emit("video-request", serde_json::json!({ "url": url }));
         Ok(())
+    } else if kind == "torrent" {
+        // Choosing which files comes first.
+        server::show_window(&app);
+        let _ = app.emit("torrent-request", serde_json::json!({ "source": url }));
+        Ok(())
     } else {
         m.inner().add(AddRequest { url, ..Default::default() }).map(|_| ())
     }
@@ -187,8 +249,16 @@ fn clip_stop(app: AppHandle, m: Mgr) -> Result<(), String> {
 
 /// Hashes a finished file and compares it with the hash the user pasted.
 #[tauri::command]
-async fn verify_file(app: AppHandle, m: Mgr<'_>, id: String, expected: Option<String>) -> Result<hash::HashResult, String> {
-    let path = m.finished_path(&id)?;
+async fn verify_file(app: AppHandle, m: Mgr<'_>, t: Tor<'_>, id: String, expected: Option<String>) -> Result<hash::HashResult, String> {
+    let path = if is_torrent(&id) {
+        let p = t.need()?.path(&id)?;
+        if p.is_dir() {
+            return Err("التورنت ده فيه كذا ملف، والتورنت أصلاً بيتأكد من كل حتة وهو بينزّلها".into());
+        }
+        p
+    } else {
+        m.finished_path(&id)?
+    };
     tauri::async_runtime::spawn_blocking(move || {
         hash::hash_file(&path, expected.as_deref(), |done, total| {
             let _ = app.emit("hash-progress", serde_json::json!({ "id": id, "done": done, "total": total }));
@@ -205,12 +275,18 @@ fn clipboard_hash() -> Option<String> {
 }
 
 #[tauri::command]
-fn open_download(m: Mgr, id: String) -> Result<(), String> {
+fn open_download(m: Mgr, t: Tor, id: String) -> Result<(), String> {
+    if is_torrent(&id) {
+        return m.open_path(&t.need()?.path(&id)?, false);
+    }
     m.open(&id, false)
 }
 
 #[tauri::command]
-fn reveal_download(m: Mgr, id: String) -> Result<(), String> {
+fn reveal_download(m: Mgr, t: Tor, id: String) -> Result<(), String> {
+    if is_torrent(&id) {
+        return m.open_path(&t.need()?.path(&id)?, true);
+    }
     m.open(&id, true)
 }
 
@@ -222,6 +298,22 @@ async fn pick_folder(app: AppHandle) -> Option<String> {
         .ok()
         .flatten()
         .map(|p| p.to_string())
+}
+
+/// Starts the torrent session in the background, so a slow start (e.g.
+/// resuming big torrents) never holds up the window.
+fn start_torrents(app: AppHandle, manager: Arc<Manager>) {
+    tauri::async_runtime::spawn(async move {
+        let dir = std::path::PathBuf::from(manager.settings().download_dir);
+        match torrent::Torrents::start(manager.data_dir(), dir).await {
+            Ok(t) => {
+                let m = manager.clone();
+                t.watch(app.clone(), move |v| m.notify_text("خلص التورنت", &v.file_name));
+                let _ = app.state::<TorrentSlot>().0.set(t);
+            }
+            Err(e) => eprintln!("torrents did not start: {e:#}"),
+        }
+    });
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -246,6 +338,8 @@ pub fn run() {
             apply_autostart(app.handle(), manager.settings().launch_at_startup);
             manager.resume_interrupted();
             app.manage(clipboard::Pending::default());
+            app.manage(TorrentSlot::default());
+            start_torrents(app.handle().clone(), manager.clone());
             clipboard::start(app.handle().clone(), manager.clone());
             app.manage(manager);
             create_tray(app.handle())?;
@@ -292,6 +386,9 @@ pub fn run() {
             clip_stop,
             verify_file,
             clipboard_hash,
+            torrent_info,
+            add_torrent,
+            pick_torrent_file,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Sahm")

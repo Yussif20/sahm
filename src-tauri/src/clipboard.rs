@@ -102,8 +102,11 @@ fn read_text() -> Option<String> {
 /// and long copied passages are ignored.
 pub fn classify(text: &str) -> Option<ClipLink> {
     let url = text.trim();
-    if url.len() > 2048 || url.chars().any(char::is_whitespace) {
+    if url.len() > 4096 || url.chars().any(char::is_whitespace) {
         return None;
+    }
+    if let Some(name) = magnet_name(url) {
+        return Some(ClipLink { url: url.to_string(), kind: "torrent", name });
     }
     let parsed = tauri::Url::parse(url).ok()?;
     if !matches!(parsed.scheme(), "http" | "https") {
@@ -115,8 +118,28 @@ pub fn classify(text: &str) -> Option<ClipLink> {
     }
     let last = parsed.path_segments()?.filter(|s| !s.is_empty()).last()?;
     let name = percent_decode(last);
+    if name.to_lowercase().ends_with(".torrent") {
+        return Some(ClipLink { url: url.to_string(), kind: "torrent", name });
+    }
     type_folder(&name)?;
     Some(ClipLink { url: url.to_string(), kind: "file", name })
+}
+
+/// A magnet link's display name ("dn="), or its hash when it has none.
+fn magnet_name(url: &str) -> Option<String> {
+    let query = url.strip_prefix("magnet:?")?;
+    let mut hash = None;
+    let mut name = None;
+    for pair in query.split('&') {
+        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
+        match k {
+            "xt" if v.starts_with("urn:btih:") || v.starts_with("urn:btmh:") => hash = Some(v[9..].to_string()),
+            "dn" => name = Some(percent_decode(&v.replace('+', " "))),
+            _ => {}
+        }
+    }
+    let hash = hash?;
+    Some(name.filter(|n| !n.is_empty()).unwrap_or(hash))
 }
 
 /// Pages of one video (not a site's home page or a profile).
@@ -202,6 +225,11 @@ mod tests {
         assert_eq!(kind("https://x.com/a/status/1"), Some("video"));
         assert_eq!(kind("https://vimeo.com/12345"), Some("video"));
         assert_eq!(kind("https://www.youtube.com/playlist?list=PL1"), Some("video"));
+        let m = classify("magnet:?xt=urn:btih:e75a1a6b922815d64cfa9b8904208d3a85143495&dn=debian+netinst.iso&tr=udp%3A%2F%2Fx").unwrap();
+        assert_eq!((m.kind, m.name.as_str()), ("torrent", "debian netinst.iso"));
+        assert_eq!(kind("magnet:?xt=urn:btih:e75a1a6b922815d64cfa9b8904208d3a85143495"), Some("torrent"));
+        assert_eq!(kind("https://example.com/files/linux.iso.torrent"), Some("torrent"));
+        assert_eq!(kind("magnet:?dn=nothing"), None);
     }
 
     #[test]

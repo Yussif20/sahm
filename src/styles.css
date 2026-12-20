@@ -398,6 +398,15 @@ dialog label.check { flex-direction: row; align-items: center; gap: 10px; color:
 .verdict small { color: var(--info); }
 .hash-value { display: flex; align-items: center; gap: 8px; }
 .hash-value code { flex: 1; min-width: 0; font: 12.5px/1.5 Consolas, "Cascadia Mono", monospace; color: var(--soft); word-break: break-all; user-select: text; }
+#torrent-meta { display: flex; flex-direction: column; gap: 12px; }
+.torrent-or { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; color: var(--muted); }
+.torrent-or small { flex-basis: 100%; }
+.torrent-head { display: flex; align-items: center; gap: 12px; }
+.torrent-head .badge { width: 46px; height: 46px; }
+.torrent-head div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.torrent-head strong { font-size: 16px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: plaintext; }
+#torrent-files-box { display: flex; flex-direction: column; gap: 8px; }
+#torrent-files { max-height: 240px; }
 .countdown { font-size: 44px; font-weight: 600; text-align: center; margin: 6px 0; background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
 
 /* ---------- video dialog ---------- */

@@ -128,7 +128,7 @@ function renderBar(bar, v) {
   bar.classList.remove('indeterminate');
   const segs = v.status === 'completed' || v.video?.merging
     ? [{ start: 0, end: total - 1, pos: total, active: false }]
-    : v.video?.viaYtdlp
+    : v.video?.viaYtdlp || v.torrent
       ? [{ start: 0, end: total - 1, pos: v.downloaded, active: live }]
       : [
         ...(offset ? [{ start: 0, end: offset - 1, pos: offset, active: false }] : []),
@@ -167,7 +167,9 @@ function render(v) {
 
   const badge = el.querySelector('.badge');
   badge.className = `badge ${v.video && !v.fileName ? 'video' : category(name)}`;
-  badge.textContent = v.fileName ? extLabel(v.fileName) : v.video ? 'VID' : '…';
+  badge.textContent = v.torrent && v.torrent.files > 1 ? 'TOR'
+    : v.fileName ? extLabel(v.fileName) : v.video ? 'VID' : '…';
+  if (v.torrent && v.torrent.files > 1) badge.className = 'badge archive';
 
   el.querySelector('.name').textContent = name;
   el.querySelector('.name').title = v.url;
@@ -178,7 +180,8 @@ function render(v) {
   chip.className = `chip ${merging ? 'merging' : v.status}`;
   chip.textContent = merging ? (v.video.mp3 ? 'بيحوّل لـ MP3' : 'بيجمّع الصوت والصورة')
     : v.video && v.status === 'connecting' ? 'بيقرا الصفحة'
-      : STATUS_TEXT[v.status] || v.status;
+      : v.torrent && v.status === 'connecting' ? 'بيدوّر على ناس'
+        : STATUS_TEXT[v.status] || v.status;
 
   renderBar(el.querySelector('.bar'), v);
 
@@ -195,6 +198,7 @@ function render(v) {
   const stream = v.video && v.video.streams.length > 1 && !v.video.viaYtdlp
     ? ` · ${v.video.stage === 0 ? 'الصورة' : 'الصوت'}` : '';
   el.querySelector('.conns').textContent = v.status !== 'downloading' || merging ? ''
+    : v.torrent ? `${v.torrent.peers} شخص` + (v.torrent.files > 1 ? ` · ${v.torrent.selected} من ${v.torrent.files} ملف` : '')
     : v.video?.viaYtdlp ? 'بيحمّل عن طريق yt-dlp'
       : (v.resumable ? `${activeConns} اتصال` : 'اتصال واحد (السيرفر مش بيدعم التقسيم)') + stream;
   el.querySelector('.limit').textContent = v.speedLimit && v.status !== 'completed'
@@ -209,7 +213,8 @@ function render(v) {
   toggle.setAttribute('aria-label', toggle.title);
   el.querySelector('[data-act=open]').hidden = v.status !== 'completed';
   el.querySelector('[data-act=verify]').hidden = v.status !== 'completed';
-  el.querySelector('[data-act=limit]').hidden = v.status === 'completed';
+  el.querySelector('[data-act=limit]').hidden = v.status === 'completed' || !!v.torrent;
+  if (v.torrent && v.torrent.files > 1) el.querySelector('[data-act=verify]').hidden = true;
 
   el.hidden = filter !== 'all' && groupOf(v.status) !== filter;
 }
@@ -276,6 +281,11 @@ async function addUrls(urls, dir, connections) {
 $('#quick-add').addEventListener('submit', async (e) => {
   e.preventDefault();
   const input = $('#url');
+  if (isTorrentLink(input.value.trim())) {
+    openTorrentDialog(input.value.trim());
+    input.value = '';
+    return;
+  }
   const urls = extractUrls(input.value);
   if (!urls.length) {
     toast('الصق رابط يبدأ بـ http أو https', 'error');
@@ -325,10 +335,133 @@ $('#add-dialog form').addEventListener('submit', async (e) => {
 document.addEventListener('paste', (e) => {
   if (e.target.closest('input, textarea')) return;
   const text = e.clipboardData.getData('text');
+  if (isTorrentLink(text.trim())) return openTorrentDialog(text.trim());
   const urls = extractUrls(text);
   if (urls.length === 1 && isVideoPage(urls[0])) openVideoDialog(urls[0]);
   else if (urls.length === 1) addUrls(urls);
   else if (urls.length > 1) openAddDialog(urls.join('\n'));
+});
+
+// ---------- torrents ----------
+
+let torrentInfo = null;
+
+function isTorrentLink(text) {
+  return /^magnet:\?/i.test(text) || /^https?:\/\/\S+\.torrent(\?\S*)?$/i.test(text);
+}
+
+function openTorrentDialog(source = '') {
+  torrentInfo = null;
+  $('#torrent-src').value = source;
+  $('#torrent-dir').value = settings.downloadDir;
+  ['torrent-loading', 'torrent-error', 'torrent-meta'].forEach((id) => show(id, false));
+  $('#torrent-go').disabled = true;
+  if (!$('#torrent-dialog').open) $('#torrent-dialog').showModal();
+  if (source) fetchTorrent();
+  else $('#torrent-src').focus();
+}
+
+let torrentRun = 0;
+async function fetchTorrent() {
+  const source = $('#torrent-src').value.trim();
+  if (!source) return;
+  const run = ++torrentRun;
+  torrentInfo = null;
+  show('torrent-meta', false);
+  show('torrent-error', false);
+  show('torrent-loading', true);
+  $('#torrent-go').disabled = true;
+  try {
+    const info = await invoke('torrent_info', { source });
+    if (run !== torrentRun) return;
+    torrentInfo = info;
+    renderTorrentFiles(info);
+  } catch (err) {
+    if (run !== torrentRun) return;
+    $('#torrent-error-text').textContent = `${err}`;
+    show('torrent-error', true);
+  } finally {
+    if (run === torrentRun) show('torrent-loading', false);
+  }
+}
+
+function renderTorrentFiles(info) {
+  $('#torrent-name').textContent = info.name;
+  $('#torrent-size').textContent = `${fmtBytes(info.size)} · ${info.files.length} ملف`;
+  const box = $('#torrent-files');
+  box.replaceChildren();
+  for (const f of info.files) {
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.checked = true;
+    cb.value = f.index;
+    cb.dataset.size = f.size;
+    const t = document.createElement('span');
+    t.className = 't';
+    t.dir = 'auto';
+    t.textContent = f.path;
+    t.title = f.path;
+    const d = document.createElement('span');
+    d.className = 'd';
+    d.textContent = fmtBytes(f.size);
+    label.append(cb, t, d);
+    box.append(label);
+  }
+  // One file: nothing to choose.
+  show('torrent-files-box', info.files.length > 1);
+  show('torrent-meta', true);
+  updateTorrentCount();
+}
+
+function pickedTorrentFiles() {
+  return [...document.querySelectorAll('#torrent-files input:checked')];
+}
+
+function updateTorrentCount() {
+  const picked = pickedTorrentFiles();
+  const size = picked.reduce((n, cb) => n + Number(cb.dataset.size), 0);
+  $('#torrent-count').textContent = `اخترت ${picked.length} من ${torrentInfo?.files.length || 0} · ${fmtBytes(size)}`;
+  $('#torrent-go').disabled = !torrentInfo || picked.length === 0;
+  $('#torrent-go').textContent = torrentInfo && picked.length < torrentInfo.files.length
+    ? `حمّل ${picked.length} ملف` : 'حمّل';
+}
+
+$('#torrent-files').addEventListener('change', updateTorrentCount);
+$('#torrent-all').addEventListener('click', () => {
+  document.querySelectorAll('#torrent-files input').forEach((cb) => { cb.checked = true; });
+  updateTorrentCount();
+});
+$('#torrent-none').addEventListener('click', () => {
+  document.querySelectorAll('#torrent-files input').forEach((cb) => { cb.checked = false; });
+  updateTorrentCount();
+});
+$('#torrent-fetch').addEventListener('click', fetchTorrent);
+$('#torrent-src').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); fetchTorrent(); }
+});
+$('#torrent-file').addEventListener('click', async () => {
+  const path = await invoke('pick_torrent_file');
+  if (path) { $('#torrent-src').value = path; fetchTorrent(); }
+});
+$('#open-torrent').addEventListener('click', () => openTorrentDialog());
+
+$('#torrent-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!torrentInfo) return;
+  const picked = pickedTorrentFiles().map((cb) => Number(cb.value));
+  const all = picked.length === torrentInfo.files.length;
+  $('#torrent-go').disabled = true;
+  try {
+    const view = await call('add_torrent', {
+      torrent: { key: torrentInfo.key, files: all ? [] : picked, dir: $('#torrent-dir').value.trim() || null },
+    });
+    upsert(view);
+    $('#torrent-dialog').close();
+    toast(`بدأ تحميل ${torrentInfo.name}`, 'ok');
+  } catch {
+    $('#torrent-go').disabled = false;
+  }
 });
 
 // ---------- video ----------
@@ -943,6 +1076,12 @@ $('#update-go').addEventListener('click', async () => {
   });
   // "Stop watching" on the clipboard card changes a setting from outside.
   await listen('settings-changed', (event) => { settings = event.payload; });
+  await listen('torrent-request', (event) => openTorrentDialog(event.payload.source));
+  // A .torrent file dropped on the window.
+  await listen('tauri://drag-drop', (event) => {
+    const file = (event.payload.paths || []).find((p) => /\.torrent$/i.test(p));
+    if (file) openTorrentDialog(file);
+  });
   await listen('hash-progress', ({ payload: p }) => {
     if (p.id !== hashId || !p.total) return;
     $('#hash-bar').style.width = `${(p.done / p.total) * 100}%`;
