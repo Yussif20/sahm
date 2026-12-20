@@ -762,6 +762,61 @@ impl<R: Runtime> Manager<R> {
         Ok(())
     }
 
+    /// Gives a download a fresh link (the old one expired) and carries on
+    /// from where it stopped. The new link must be for the same file: when
+    /// both sizes are known they have to match.
+    pub async fn refresh_url(self: &Arc<Self>, id: &str, url: &str) -> Result<View, String> {
+        let task = self.get(id)?;
+        let url = check_url(url)?;
+        let downloaded = task.view().downloaded;
+        let (old_total, headers, is_video, done) = {
+            let r = task.rec.lock().unwrap();
+            (r.total, r.headers.clone(), r.video.is_some(), r.status == Status::Completed)
+        };
+        if done {
+            return Err("التحميل ده خلص خلاص".into());
+        }
+        if is_video {
+            return Err("الفيديوهات سهم بيجيب لها رابط جديد لوحده. دوس كمّل بس".into());
+        }
+        let probe = self.probe(&url, &headers).await?;
+        if let (Some(old), Some(new)) = (old_total, probe.total) {
+            if old != new {
+                return Err(format!(
+                    "الرابط ده لملف تاني: حجمه {} والملف اللي بتحمّله {}",
+                    human_size(new),
+                    human_size(old)
+                ));
+            }
+        }
+        if downloaded > 0 && !probe.resumable {
+            return Err("الرابط الجديد سيرفره مش بيسمح بالتكملة، فمقدرش أكمّل عليه اللي نزل".into());
+        }
+        // Stop it first if it is running, and wait for its connections to let go.
+        if let Some(stop) = task.stop.lock().unwrap().as_ref() {
+            stop.store(true, Ordering::SeqCst);
+        }
+        for _ in 0..100 {
+            if task.stop.lock().unwrap().is_none() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        {
+            let mut r = task.rec.lock().unwrap();
+            r.url = url;
+            if r.total.is_none() {
+                r.total = probe.total;
+            }
+            r.resumable = probe.resumable;
+            r.error = None;
+            r.status = Status::Paused;
+        }
+        self.save();
+        self.resume(id)?;
+        Ok(task.view())
+    }
+
     pub fn remove(&self, id: &str, delete_file: bool) -> Result<(), String> {
         let task = self
             .tasks
@@ -1125,6 +1180,10 @@ impl<R: Runtime> Manager<R> {
         if (was_busy && !busy) || finished {
             self.check_after_done();
         }
+    }
+
+    pub fn client(&self) -> &Client {
+        &self.client
     }
 
     pub fn data_dir(&self) -> &Path {
@@ -1969,6 +2028,17 @@ fn clean_headers(headers: Vec<(String, String)>) -> Vec<(String, String)> {
     out
 }
 
+fn human_size(b: u64) -> String {
+    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let mut v = b as f64;
+    let mut i = 0;
+    while v >= 1024.0 && i < UNITS.len() - 1 {
+        v /= 1024.0;
+        i += 1;
+    }
+    if i == 0 { format!("{b} B") } else { format!("{v:.2} {}", UNITS[i]) }
+}
+
 fn check_url(url: &str) -> Result<String, String> {
     let url = url.trim();
     let parsed = Url::parse(url).map_err(|_| "الرابط مش صحيح".to_string())?;
@@ -2237,6 +2307,45 @@ mod tests {
         assert_eq!(std::fs::metadata(&path).unwrap().len(), v.rec.total.unwrap());
         assert!(!v.rec.part_path().exists());
         println!("FILE={}", path.display());
+    }
+
+    /// A download whose link gets swapped halfway: a link to a different
+    /// file is refused, one to the same file carries on to the end.
+    #[test]
+    #[ignore]
+    fn live_refresh_link() {
+        let url = "https://proof.ovh.net/files/100Mb.dat";
+        let dir = std::env::temp_dir().join(format!("sahm-refresh-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let app = tauri::test::mock_app();
+        let m = Manager::new(app.handle().clone()).unwrap();
+        let id = m.add(AddRequest { url: url.into(), dir: Some(dir.to_string_lossy().into()), connections: Some(4), ..Default::default() }).unwrap().rec.id;
+        let view = || m.list().into_iter().find(|v| v.rec.id == id).unwrap();
+        let started = Instant::now();
+        while !view().rec.total.is_some_and(|t| view().downloaded * 10 >= t * 3) {
+            assert!(started.elapsed() < Duration::from_secs(300));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let before = view().downloaded;
+
+        let wrong = tauri::async_runtime::block_on(m.refresh_url(&id, "https://proof.ovh.net/files/10Mb.dat"));
+        let err = wrong.err().expect("a link to another file must be refused");
+        println!("other file: {err}");
+        assert!(err.contains("لملف تاني"));
+
+        let fresh = format!("{url}?fresh=1");
+        let v = tauri::async_runtime::block_on(m.refresh_url(&id, &fresh)).unwrap();
+        assert_eq!(v.rec.url, fresh);
+        assert!(v.downloaded >= before, "kept what was downloaded: {} < {before}", v.downloaded);
+        while view().rec.status != Status::Completed {
+            assert_ne!(view().rec.status, Status::Failed, "{:?}", view().rec.error);
+            assert!(started.elapsed() < Duration::from_secs(600));
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        let v = view();
+        println!("finished in {:.1}s on the new link", started.elapsed().as_secs_f64());
+        assert_eq!(std::fs::metadata(v.rec.final_path()).unwrap().len(), 100 * 1024 * 1024);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     /// A video page through yt-dlp + the engine, with a pause in the middle.

@@ -225,6 +225,7 @@ function render(v) {
   el.querySelector('[data-act=limit]').hidden = v.status === 'completed' || !!v.torrent;
   if (v.torrent && v.torrent.files > 1) el.querySelector('[data-act=verify]').hidden = true;
   el.querySelector('[data-act=details]').hidden = !v.torrent;
+  el.querySelector('[data-act=refresh]').hidden = !!v.torrent || !!v.video || !['failed', 'paused', 'waiting'].includes(v.status);
 
   el.hidden = !isShown(v);
 }
@@ -583,6 +584,205 @@ $('#torrent-dialog form').addEventListener('submit', async (e) => {
   } catch {
     $('#torrent-go').disabled = false;
   }
+});
+
+// ---------- new link for a download ----------
+
+let refreshId = null;
+
+async function openRefreshDialog(id) {
+  const v = items.get(id);
+  if (!v) return;
+  refreshId = id;
+  $('#refresh-name').textContent = v.fileName || v.url;
+  const old = document.createElement('bdi');
+  old.textContent = v.url;
+  $('#refresh-old').replaceChildren('الرابط القديم: ', old);
+  $('#refresh-old').title = v.url;
+  show('refresh-error', false);
+  $('#refresh-go').disabled = false;
+  $('#refresh-go').textContent = 'كمّل بالرابط الجديد';
+  const copied = await invoke('clipboard_link').catch(() => null);
+  $('#refresh-url').value = copied && copied !== v.url ? copied : '';
+  $('#refresh-dialog').showModal();
+  $('#refresh-url').focus();
+}
+
+$('#refresh-url').addEventListener('input', () => show('refresh-error', false));
+
+$('#refresh-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const url = $('#refresh-url').value.trim();
+  if (!url) return $('#refresh-url').focus();
+  $('#refresh-go').disabled = true;
+  $('#refresh-go').textContent = 'بيتأكد من الرابط…';
+  try {
+    upsert(await invoke('refresh_url', { id: refreshId, url }));
+    $('#refresh-dialog').close();
+    toast('تمام، كمّل بالرابط الجديد', 'ok');
+  } catch (err) {
+    $('#refresh-error').textContent = String(err);
+    show('refresh-error', true);
+    $('#refresh-go').disabled = false;
+    $('#refresh-go').textContent = 'كمّل بالرابط الجديد';
+  }
+});
+
+// ---------- files from a page ----------
+
+const KIND_TEXT = { Videos: 'فيديو', Music: 'صوت', Pictures: 'صور', Programs: 'برامج', Compressed: 'مضغوط', Documents: 'مستندات' };
+const SMALL_PICTURE = 30 * 1024;
+let grabFiles = [];
+let grabKind = 'all';
+let grabRun = 0;
+const grabPicked = new Set();
+
+async function openGrabDialog(url = '') {
+  grabFiles = [];
+  grabPicked.clear();
+  ['grab-loading', 'grab-error', 'grab-result'].forEach((id) => show(id, false));
+  $('#grab-go').disabled = true;
+  $('#grab-go').textContent = 'حمّل';
+  $('#grab-dir').value = settings.downloadDir;
+  if (!url) url = (await invoke('clipboard_link').catch(() => null)) || '';
+  $('#grab-url').value = url;
+  if (!$('#grab-dialog').open) $('#grab-dialog').showModal();
+  $('#grab-url').focus();
+  $('#grab-url').select();
+}
+
+async function fetchGrab() {
+  const url = $('#grab-url').value.trim();
+  if (!url) return;
+  const run = ++grabRun;
+  ['grab-error', 'grab-result'].forEach((id) => show(id, false));
+  show('grab-loading', true);
+  $('#grab-go').disabled = true;
+  try {
+    const page = await invoke('grab_page', { url });
+    if (run !== grabRun) return;
+    grabFiles = page.files;
+    grabPicked.clear();
+    grabKind = 'all';
+    $('#grab-filter').value = '';
+    $('#grab-title').textContent = page.title;
+    $('#grab-found').textContent = page.files.length ? `· لقيت ${page.files.length} ملف` : '';
+    if (!page.files.length) {
+      $('#grab-error-text').textContent = 'ملقتش ملفات في الصفحة دي. لو الصفحة محتاجة تسجيل دخول أو بتحمّل الملفات بعد ما تفتح، سهم مش هيشوفها.';
+      show('grab-error', true);
+    } else {
+      renderGrab();
+      show('grab-result', true);
+    }
+  } catch (err) {
+    if (run !== grabRun) return;
+    $('#grab-error-text').textContent = String(err);
+    show('grab-error', true);
+  } finally {
+    if (run === grabRun) show('grab-loading', false);
+  }
+}
+
+function grabVisible() {
+  const words = $('#grab-filter').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const hideSmall = $('#grab-small').checked;
+  return grabFiles.filter((f) => (grabKind === 'all' || f.kind === grabKind)
+    && !(hideSmall && f.kind === 'Pictures' && f.size != null && f.size < SMALL_PICTURE)
+    && words.every((w) => `${f.name} ${f.url}`.toLowerCase().includes(w)));
+}
+
+function renderGrab() {
+  // Type chips with counts.
+  const counts = {};
+  for (const f of grabFiles) counts[f.kind] = (counts[f.kind] || 0) + 1;
+  const chips = [['all', 'الكل', grabFiles.length], ...Object.keys(KIND_TEXT).filter((k) => counts[k]).map((k) => [k, KIND_TEXT[k], counts[k]])];
+  $('#grab-kinds').replaceChildren(...chips.map(([k, label, n]) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.dataset.kind = k;
+    b.className = k === grabKind ? 'active' : '';
+    b.textContent = label;
+    const c = document.createElement('small');
+    c.textContent = n;
+    b.append(c);
+    return b;
+  }));
+  const list = $('#grab-list');
+  const shown = grabVisible();
+  list.replaceChildren(...shown.map((f) => {
+    const label = document.createElement('label');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox';
+    cb.value = f.url;
+    cb.checked = grabPicked.has(f.url);
+    const t = document.createElement('span');
+    t.className = 't';
+    t.dir = 'auto';
+    t.textContent = f.name;
+    t.title = f.url;
+    const k = document.createElement('span');
+    k.className = 'k';
+    k.textContent = KIND_TEXT[f.kind] || '';
+    const d = document.createElement('span');
+    d.className = 'd';
+    d.textContent = f.size != null ? fmtBytes(f.size) : '؟';
+    label.append(cb, t, k, d);
+    return label;
+  }));
+  if (!shown.length) {
+    const empty = document.createElement('div');
+    empty.className = 'td-empty';
+    empty.textContent = 'مفيش ملفات بالفلتر ده';
+    list.append(empty);
+  }
+  updateGrabCount();
+}
+
+function updateGrabCount() {
+  const picked = grabFiles.filter((f) => grabPicked.has(f.url));
+  const size = picked.reduce((n, f) => n + (f.size || 0), 0);
+  $('#grab-count').textContent = picked.length ? `اخترت ${picked.length} · ${fmtBytes(size)}` : 'اختار الملفات اللي عايزها';
+  $('#grab-go').disabled = picked.length === 0;
+  $('#grab-go').textContent = picked.length ? `حمّل ${picked.length} ملف` : 'حمّل';
+}
+
+$('#open-grab').addEventListener('click', () => openGrabDialog());
+$('#grab-fetch').addEventListener('click', fetchGrab);
+$('#grab-url').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); fetchGrab(); }
+});
+$('#grab-kinds').addEventListener('click', (e) => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  grabKind = b.dataset.kind;
+  renderGrab();
+});
+$('#grab-filter').addEventListener('input', renderGrab);
+$('#grab-filter').addEventListener('keydown', (e) => { if (e.key === 'Enter') e.preventDefault(); });
+$('#grab-small').addEventListener('change', renderGrab);
+$('#grab-list').addEventListener('change', (e) => {
+  if (!e.target.matches('input[type=checkbox]')) return;
+  if (e.target.checked) grabPicked.add(e.target.value);
+  else grabPicked.delete(e.target.value);
+  updateGrabCount();
+});
+$('#grab-all').addEventListener('click', () => {
+  for (const f of grabVisible()) grabPicked.add(f.url);
+  renderGrab();
+});
+$('#grab-none').addEventListener('click', () => {
+  grabPicked.clear();
+  renderGrab();
+});
+
+$('#grab-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const urls = grabFiles.filter((f) => grabPicked.has(f.url)).map((f) => f.url);
+  if (!urls.length) return;
+  $('#grab-go').disabled = true;
+  const added = await addUrls(urls, $('#grab-dir').value.trim());
+  $('#grab-dialog').close();
+  if (added) toast(`اتضاف ${added} ملف للتحميل`, 'ok');
 });
 
 // ---------- torrent details ----------
@@ -1172,6 +1372,9 @@ $('#list').addEventListener('click', async (e) => {
       break;
     case 'details':
       openTorrentDetails(id);
+      break;
+    case 'refresh':
+      openRefreshDialog(id);
       break;
     case 'open':
       await call('open_download', { id });

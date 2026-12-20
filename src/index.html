@@ -20,6 +20,7 @@
       <button class="btn primary" type="submit">تحميل</button>
       <button class="btn" type="button" id="open-video" title="يوتيوب وفيسبوك وتيك توك ومواقع تانية كتير">فيديو</button>
       <button class="btn" type="button" id="open-torrent" title="روابط magnet وملفات .torrent">تورنت</button>
+      <button class="btn" type="button" id="open-grab" title="هات كل الملفات اللي في صفحة وانت تختار">من صفحة</button>
       <button class="btn" type="button" id="open-add" title="روابط كتير وإعدادات التحميل">متقدم</button>
     </form>
     <button class="btn round" id="open-settings" title="الإعدادات" aria-label="الإعدادات">
@@ -114,6 +115,9 @@
         <button class="icon-btn" data-act="toggle"></button>
         <button class="icon-btn" data-act="open" title="افتح الملف" aria-label="افتح الملف">
           <svg viewBox="0 0 24 24"><path d="M14 3h7v7M10 14 21 3M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
+        </button>
+        <button class="icon-btn" data-act="refresh" title="رابط جديد (الرابط القديم انتهى)" aria-label="رابط جديد" hidden>
+          <svg viewBox="0 0 24 24"><path d="M10 14a4.5 4.5 0 0 0 6.4 0l3-3a4.5 4.5 0 0 0-6.4-6.4l-1 1"/><path d="M14 10a4.5 4.5 0 0 0-6.4 0l-3 3a4.5 4.5 0 0 0 6.4 6.4l1-1"/></svg>
         </button>
         <button class="icon-btn" data-act="details" title="تفاصيل التورنت" aria-label="تفاصيل التورنت" hidden>
           <svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h10"/></svg>
@@ -265,6 +269,62 @@
       </div>
       <div class="dialog-actions">
         <button class="btn primary" type="submit" id="torrent-go" disabled>حمّل</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="refresh-dialog">
+    <form>
+      <h2>رابط جديد للتحميل</h2>
+      <p class="muted refresh-name" id="refresh-name" dir="auto"></p>
+      <div class="note">
+        <p>لو الرابط القديم انتهى أو بطّل يشتغل:</p>
+        <small>افتح الصفحة اللي حمّلت منها الملف تاني، وانسخ رابط التحميل الجديد والصقه هنا. سهم هيتأكد إنه نفس الملف ويكمّل من مكان ما وقف.</small>
+      </div>
+      <label>الرابط الجديد
+        <input id="refresh-url" type="text" dir="ltr" placeholder="https://…" autocomplete="off" spellcheck="false">
+      </label>
+      <small class="muted refresh-old" id="refresh-old"></small>
+      <p class="hash-hint" id="refresh-error" hidden></p>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit" id="refresh-go">كمّل بالرابط الجديد</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="grab-dialog" class="wide">
+    <form>
+      <h2>هات الملفات من صفحة</h2>
+      <div class="folder-pick">
+        <input id="grab-url" type="text" dir="ltr" placeholder="الصق رابط الصفحة" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" id="grab-fetch">هات الملفات</button>
+      </div>
+      <div id="grab-loading" class="note" hidden><p>بيقرا الصفحة ويشوف حجم كل ملف…</p></div>
+      <div id="grab-error" class="note error" hidden><p id="grab-error-text"></p></div>
+      <div id="grab-result" hidden>
+        <p class="grab-title"><b id="grab-title" dir="auto"></b> <small class="muted" id="grab-found"></small></p>
+        <div class="chips" id="grab-kinds"></div>
+        <div class="grab-tools">
+          <input id="grab-filter" type="search" placeholder="فلتر بالاسم أو الامتداد (مثلاً mp4)" autocomplete="off" spellcheck="false">
+          <label class="check"><input type="checkbox" id="grab-small" checked> اخفي الصور الصغيرة</label>
+        </div>
+        <div class="playlist-bar">
+          <b id="grab-count"></b>
+          <button class="btn small" type="button" id="grab-all">اختار الظاهر</button>
+          <button class="btn small" type="button" id="grab-none">شيل الكل</button>
+        </div>
+        <div id="grab-list" class="playlist-items grab-list"></div>
+        <label>يتحفظوا في
+          <div class="folder-pick">
+            <input id="grab-dir" type="text" dir="ltr">
+            <button class="btn" type="button" data-pick="grab-dir">اختار</button>
+          </div>
+        </label>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit" id="grab-go" disabled>حمّل</button>
         <button class="btn" type="button" data-close>إلغاء</button>
       </div>
     </form>

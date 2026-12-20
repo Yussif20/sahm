@@ -6,6 +6,7 @@ mod clipboard;
 mod hash;
 mod torrent;
 mod stats;
+mod grab;
 
 use std::sync::Arc;
 
@@ -148,6 +149,18 @@ fn torrent_details(t: Tor, id: String) -> Result<torrent::TorrentDetails, String
 #[tauri::command]
 async fn torrent_set_files(t: Tor<'_>, id: String, files: Vec<usize>) -> Result<torrent::TorrentDetails, String> {
     t.need()?.set_files(&id, files).await
+}
+
+/// Gives a download a new link (the old one expired).
+#[tauri::command]
+async fn refresh_url(m: Mgr<'_>, id: String, url: String) -> Result<View, String> {
+    m.inner().refresh_url(&id, &url).await
+}
+
+/// Lists the files a web page links to.
+#[tauri::command]
+async fn grab_page(m: Mgr<'_>, url: String) -> Result<grab::Page, String> {
+    grab::grab(m.client(), &url).await
 }
 
 #[tauri::command]
@@ -308,6 +321,15 @@ fn clipboard_hash() -> Option<String> {
     clipboard::current_text().and_then(|t| hash::find_hash(&t))
 }
 
+/// A link on the clipboard, for prefilling "new link" and "from a page".
+#[tauri::command]
+fn clipboard_link() -> Option<String> {
+    let t = clipboard::current_text()?;
+    let t = t.trim();
+    let ok = (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace) && t.len() < 4096;
+    ok.then(|| t.to_string())
+}
+
 #[tauri::command]
 fn open_download(m: Mgr, t: Tor, id: String) -> Result<(), String> {
     if is_torrent(&id) {
@@ -461,6 +483,9 @@ pub fn run() {
             torrent_details,
             torrent_set_files,
             get_stats,
+            refresh_url,
+            clipboard_link,
+            grab_page,
             pick_torrent_file,
         ])
         .build(tauri::generate_context!())
