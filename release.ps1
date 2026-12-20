@@ -71,7 +71,12 @@ $latest = Join-Path $nsis "latest.json"
 Get-ChildItem $root -Filter "Sahm_*_setup.exe" | Remove-Item -ErrorAction Stop
 Copy-Item $setup (Join-Path $root "Sahm_${version}_setup.exe") -ErrorAction Stop
 
-$ghArgs = @("release", "create", $tag, $setup, $latest, "--repo", $Repo, "--title", "Sahm $version")
+# The same installer under a name that never changes, so one link always
+# gives the newest: https://github.com/<repo>/releases/latest/download/Sahm_setup.exe
+$shareable = Join-Path $nsis "Sahm_setup.exe"
+Copy-Item $setup $shareable -Force -ErrorAction Stop
+
+$ghArgs = @("release", "create", $tag, $setup, $shareable, $latest, "--repo", $Repo, "--title", "Sahm $version")
 if ($notes) { $ghArgs += @("--notes-file", $notesPath) } else { $ghArgs += @("--notes", "") }
 gh @ghArgs
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

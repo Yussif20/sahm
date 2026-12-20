@@ -586,6 +586,40 @@ $('#torrent-dialog form').addEventListener('submit', async (e) => {
   }
 });
 
+// ---------- Chrome extension setup ----------
+
+let extInfo = { seen: false, folder: null };
+
+function renderExtension() {
+  $('#ext-card').hidden = extInfo.seen;
+  $('#ext-status').textContent = extInfo.seen ? 'متوصّلة ✓' : 'لسه ما اتركبتش';
+  $('#ext-path').textContent = extInfo.folder || 'مش لاقي الفولدر، سطّب سهم تاني';
+  show('ext-wait', !extInfo.seen);
+  show('ext-ok', extInfo.seen);
+}
+
+async function loadExtension() {
+  extInfo = await invoke('extension_status').catch(() => extInfo);
+  renderExtension();
+}
+
+document.querySelectorAll('[data-ext-setup]').forEach((b) => b.addEventListener('click', () => {
+  $('#settings-dialog').close();
+  loadExtension();
+  $('#ext-dialog').showModal();
+}));
+$('#ext-chrome').addEventListener('click', () => call('open_chrome_extensions').catch(() => {}));
+$('#ext-folder').addEventListener('click', () => call('open_extension_folder').catch(() => {}));
+$('#ext-copy').addEventListener('click', async () => {
+  if (!extInfo.folder) return;
+  try {
+    await navigator.clipboard.writeText(extInfo.folder);
+    toast('اتنسخ، الصقه في Load unpacked', 'ok');
+  } catch {
+    toast('ما اتنسخش، علّم المكان وانسخه بإيدك', 'error');
+  }
+});
+
 // ---------- quick speed limit (side pane) ----------
 
 function renderQuickLimit() {
@@ -1641,6 +1675,13 @@ $('#update-go').addEventListener('click', async () => {
   showStats(await invoke('get_stats'));
   renderQuickLimit();
   await listen('refresh-captured', (event) => refreshCaptured(event.payload));
+  loadExtension();
+  await listen('extension-seen', () => {
+    const waiting = $('#ext-dialog').open && !extInfo.seen;
+    extInfo.seen = true;
+    renderExtension();
+    if (waiting) toast('إضافة كروم اشتغلت ✓', 'ok');
+  });
   await listen('grab-started', ({ payload }) => {
     const run = ++grabRun;
     openGrabDialog(payload.url, true).then(() => {

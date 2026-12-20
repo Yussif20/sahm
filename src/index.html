@@ -30,6 +30,10 @@
 
   <div id="body">
     <aside id="left">
+      <button id="ext-card" class="ext-card" type="button" data-ext-setup hidden>
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="3.5"/><path d="M12 8.5h8.3M9 13.8 4.9 6.7M15 13.8l-4.1 7.1"/></svg>
+        <span><b>وصّل سهم بكروم</b><small>ركّب الإضافة، دقيقة واحدة</small></span>
+      </button>
       <div class="head">اعرض</div>
       <button class="frow tab active" data-filter="all"><span class="nm">كل التحميلات</span><b class="val" data-count="all">0</b></button>
       <button class="frow tab" data-filter="active"><span class="nm">شغال</span><b class="val" data-count="active">0</b></button>
@@ -300,6 +304,39 @@
     </form>
   </dialog>
 
+  <dialog id="ext-dialog">
+    <form>
+      <h2>ركّب إضافة سهم في كروم</h2>
+      <p class="muted">3 خطوات بس، ومرة واحدة.</p>
+      <ol class="ext-steps">
+        <li>
+          <span>افتح صفحة الإضافات في كروم</span>
+          <button class="btn small" type="button" id="ext-chrome">افتح كروم</button>
+        </li>
+        <li><span>شغّل <b dir="ltr">Developer mode</b> (وضع المطوّر) من فوق على اليمين</span></li>
+        <li>
+          <span>دوس <b dir="ltr">Load unpacked</b> واختار فولدر الإضافة. الصق المكان ده في خانة العنوان فوق:</span>
+          <code id="ext-path" dir="ltr"></code>
+          <span class="ext-btns">
+            <button class="btn small" type="button" id="ext-copy">انسخ المكان</button>
+            <button class="btn small" type="button" id="ext-folder">افتح الفولدر</button>
+          </span>
+        </li>
+      </ol>
+      <div class="note capture" id="ext-wait">
+        <p><i class="pulse"></i> مستني الإضافة توصل…</p>
+        <small>لما سهم يتحدّث، اقفل كروم وافتحه عشان الإضافة تاخد آخر نسخة.</small>
+      </div>
+      <div class="note ext-ok" id="ext-ok" hidden>
+        <p>✓ الإضافة اشتغلت</p>
+        <small>من هنا ورايح التحميلات اللي في كروم هتيجي لسهم. وقرّب الماوس من أي فيديو هتلاقي زرار "حمّل بسهم".</small>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn" type="button" data-close>تمام</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="grab-dialog" class="wide">
     <form>
       <h2>هات الملفات من صفحة</h2>
@@ -402,6 +439,7 @@
         <label class="srow toggle"><span class="sl">شغّل سهم مع الويندوز<small>بيفضل مستخبي جنب الساعة</small></span><input type="checkbox" id="set-startup"><i class="sw"></i></label>
         <label class="srow toggle"><span class="sl">دوّر على نسخ جديدة من سهم لوحده<small>بيقولّك بس، ومش بيحدّث غير لما تدوس</small></span><input type="checkbox" id="set-autoupdate"><i class="sw"></i></label>
         <div class="srow"><span class="sl">نسخة سهم <span id="app-version" dir="ltr"></span><small id="update-status"></small></span><button class="btn" type="button" id="check-update">دوّر على تحديث</button></div>
+        <div class="srow"><span class="sl">إضافة كروم<small id="ext-status">…</small></span><button class="btn" type="button" data-ext-setup>خطوات التركيب</button></div>
         <div class="srow"><span class="sl">أدوات الفيديو<small id="tools-status">…</small><small data-tools-progress></small></span><button class="btn" type="button" data-install-tools>نزّل / حدّث</button></div>
       </div>
       <div class="dialog-actions">

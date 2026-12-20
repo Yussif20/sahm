@@ -105,6 +105,9 @@ fn handle<R: Runtime>(app: &AppHandle<R>, m: &Arc<Manager<R>>, req: &mut Request
 
     match (req.method(), req.url()) {
         (Method::Get, "/ping") => {
+            if header(req, "Origin") == Some(format!("chrome-extension://{EXTENSION_ID}").as_str()) {
+                mark_extension_seen(app, m);
+            }
             let capturing = app.try_state::<Capture>().is_some_and(|c| c.0.lock().unwrap().is_some());
             json(200, serde_json::json!({ "ok": true, "app": "sahm", "version": env!("CARGO_PKG_VERSION"), "capturing": capturing }))
         }
@@ -227,6 +230,24 @@ fn handle<R: Runtime>(app: &AppHandle<R>, m: &Arc<Manager<R>>, req: &mut Request
     }
 }
 
+/// Whether Sahm's extension ever reached this copy of Sahm (a file in the
+/// data folder, so the "add the extension" card stays away once it's done).
+pub fn extension_seen(data_dir: &std::path::Path) -> bool {
+    data_dir.join("extension-seen").exists()
+}
+
+fn mark_extension_seen<R: Runtime>(app: &AppHandle<R>, m: &Manager<R>) {
+    static MARKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if MARKED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let file = m.data_dir().join("extension-seen");
+    if !file.exists() {
+        let _ = std::fs::write(&file, chrono::Local::now().to_rfc3339());
+    }
+    let _ = app.emit("extension-seen", ());
+}
+
 /// Only Sahm's own extension may post, with a small JSON body.
 fn read_body<T: serde::de::DeserializeOwned>(req: &mut Request, limit: u64) -> Result<T, Resp> {
     let expected = format!("chrome-extension://{EXTENSION_ID}");
@@ -305,6 +326,14 @@ mod tests {
             client.post(format!("{base}{path}")).header("Origin", &origin).json(&body).send().unwrap()
         };
         let ping = || client.get(format!("{base}/ping")).send().unwrap().json::<serde_json::Value>().unwrap();
+
+        // The extension saying hello marks it as installed; a web page can't.
+        let seen = || extension_seen(m.data_dir());
+        let _ = std::fs::remove_file(m.data_dir().join("extension-seen"));
+        client.get(format!("{base}/ping")).header("Origin", "https://evil.example").send().unwrap();
+        assert!(!seen());
+        client.get(format!("{base}/ping")).header("Origin", &origin).send().unwrap();
+        assert!(seen(), "the extension's ping marks it");
 
         // Only Sahm's extension may post.
         let stranger = client.post(format!("{base}/grab")).header("Origin", "https://evil.example").json(&serde_json::json!({})).send().unwrap();

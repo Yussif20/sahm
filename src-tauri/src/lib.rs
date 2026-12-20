@@ -165,6 +165,62 @@ fn set_capture(c: State<server::Capture>, id: Option<String>) {
     *c.0.lock().unwrap() = id;
 }
 
+// ---------- the Chrome extension, shipped inside Sahm ----------
+
+/// Where the installer put the extension (Chrome's "Load unpacked" takes it).
+fn extension_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    let bundled = app.path().resource_dir().map_err(|e| e.to_string())?.join("extension");
+    if bundled.join("manifest.json").exists() {
+        return Ok(bundled);
+    }
+    // A debug build runs from the source tree.
+    let source = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../extension");
+    if cfg!(debug_assertions) && source.join("manifest.json").exists() {
+        return std::fs::canonicalize(&source).map_err(|e| e.to_string());
+    }
+    Err("فولدر الإضافة مش موجود، سطّب سهم تاني".into())
+}
+
+#[derive(serde::Serialize)]
+struct ExtensionStatus {
+    /// Sahm's extension has talked to this copy of Sahm at least once.
+    seen: bool,
+    folder: Option<String>,
+}
+
+#[tauri::command]
+fn extension_status(app: AppHandle, m: Mgr) -> ExtensionStatus {
+    let folder = extension_dir(&app).ok().map(|p| {
+        // canonicalize() gives \\?\C:\..., which Chrome's folder picker won't take.
+        let s = p.to_string_lossy().into_owned();
+        s.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(s)
+    });
+    ExtensionStatus { seen: server::extension_seen(m.data_dir()), folder }
+}
+
+#[tauri::command]
+fn open_extension_folder(app: AppHandle, m: Mgr) -> Result<(), String> {
+    m.open_path(&extension_dir(&app)?, false)
+}
+
+/// Opens chrome://extensions (a page no link or shell command may open,
+/// except Chrome itself started with it).
+#[tauri::command]
+fn open_chrome_extensions() -> Result<(), String> {
+    let mut places = Vec::new();
+    for var in ["ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"] {
+        if let Ok(base) = std::env::var(var) {
+            places.push(std::path::Path::new(&base).join(r"Google\Chrome\Application\chrome.exe"));
+        }
+    }
+    let chrome = places.into_iter().find(|p| p.exists()).ok_or("مش لاقي Google Chrome على الجهاز ده")?;
+    std::process::Command::new(chrome)
+        .arg("chrome://extensions/")
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("مش قادر أفتح كروم: {e}"))
+}
+
 /// Lists the files a web page links to.
 #[tauri::command]
 async fn grab_page(m: Mgr<'_>, url: String) -> Result<grab::Page, String> {
@@ -494,6 +550,9 @@ pub fn run() {
             get_stats,
             refresh_url,
             set_capture,
+            extension_status,
+            open_extension_folder,
+            open_chrome_extensions,
             clipboard_link,
             grab_page,
             pick_torrent_file,

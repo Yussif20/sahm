@@ -288,7 +288,11 @@ chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
   return true; // we answer asynchronously
 });
 
+// Say hello to Sahm right away, so it knows the extension is in.
+chrome.runtime.onStartup.addListener(() => { sahmPing(); });
+
 chrome.runtime.onInstalled.addListener(() => {
+  sahmPing();
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({ id: 'sahm-link', title: 'حمّل بسهم', contexts: ['link'] });
     chrome.contextMenus.create({
