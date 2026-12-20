@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- Sahm: three connections joining into one download. Colours match the app (Joudify palette). -->
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#6f42f5"/>
+      <stop offset="0.65" stop-color="#d6307f"/>
+      <stop offset="1" stop-color="#f2783a"/>
+    </linearGradient>
+    <linearGradient id="shine" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fff" stop-opacity="0.16"/>
+      <stop offset="0.5" stop-color="#fff" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#g)"/>
+  <rect x="64" y="64" width="896" height="896" rx="208" fill="url(#shine)"/>
+  <g fill="none" stroke="#fff" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M384 286V470M640 286V470" stroke-width="76" opacity="0.82"/>
+    <path d="M512 228V540" stroke-width="76"/>
+    <path d="M332 608L512 780L692 608" stroke-width="88"/>
+  </g>
+</svg>

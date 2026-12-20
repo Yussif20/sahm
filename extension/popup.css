@@ -1,0 +1,23 @@
+body {
+  width: 270px;
+  margin: 0;
+  padding: 14px;
+  background: #161920;
+  color: #e8eaf0;
+  font: 13px/1.5 "Segoe UI", Tahoma, sans-serif;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+header { display: flex; align-items: center; gap: 8px; font-size: 16px; }
+header img { width: 24px; height: 24px; }
+.status { padding: 8px 10px; border-radius: 8px; background: #1d2029; color: #8a92a6; }
+.status.on { background: rgba(54, 201, 138, .15); color: #36c98a; }
+.status.off { background: rgba(255, 93, 108, .15); color: #ff5d6c; }
+.row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+select { background: #0e1015; color: #e8eaf0; border: 1px solid #272b36; border-radius: 6px; padding: 3px 6px; }
+input[type=checkbox] { width: 16px; height: 16px; accent-color: #4f8cff; }
+.hint { margin: 0; color: #8a92a6; font-size: 12px; }
+.grab { padding: 9px; border: 0; border-radius: 8px; background: #4f8cff; color: #fff; font: inherit; font-weight: 600; cursor: pointer; }
+.grab:hover { background: #2f6bea; }
+.grab:disabled { opacity: .6; cursor: default; }

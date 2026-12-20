@@ -1,0 +1,876 @@
+const { invoke } = window.__TAURI__.core;
+const { listen } = window.__TAURI__.event;
+
+const $ = (sel) => document.querySelector(sel);
+
+const items = new Map(); // id -> view from the engine
+const rows = new Map();  // id -> row element
+let filter = 'all';
+let settings = null;
+
+const STATUS_TEXT = {
+  connecting: 'بيتصل',
+  downloading: 'شغال',
+  paused: 'متوقف',
+  completed: 'خلص',
+  failed: 'فشل',
+  queued: 'في الطابور',
+  waiting: 'مستني النت',
+};
+
+const POWER_TEXT = { sleep: 'الكمبيوتر هينام', shutdown: 'الكمبيوتر هيقفل' };
+
+const CATEGORIES = {
+  video: ['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'wmv', 'm4v', 'ts', '3gp'],
+  audio: ['mp3', 'wav', 'flac', 'aac', 'ogg', 'm4a', 'opus', 'wma'],
+  archive: ['zip', 'rar', '7z', 'tar', 'gz', 'xz', 'bz2', 'iso', 'zst'],
+  program: ['exe', 'msi', 'apk', 'dmg', 'deb', 'rpm', 'appimage', 'msix', 'ipk'],
+  doc: ['pdf', 'doc', 'docx', 'xls', 'xlsx', 'ppt', 'pptx', 'txt', 'epub', 'csv'],
+  image: ['jpg', 'jpeg', 'png', 'gif', 'webp', 'svg', 'bmp', 'heic'],
+};
+
+const ICON = {
+  pause: '<svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg>',
+  play: '<svg viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></svg>',
+  retry: '<svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8M3 3v5h5"/></svg>',
+};
+
+const CONNECTION_CHOICES = [1, 2, 4, 6, 8, 12, 16, 24, 32];
+const LIMIT_CHOICES = [0, 64, 128, 256, 512, 1024, 2048, 5120, 10240].map((k) => k * 1024);
+
+// ---------- formatting ----------
+
+function fmtBytes(n) {
+  if (n == null) return '؟';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let i = 0;
+  while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
+  const digits = i === 0 ? 0 : n < 10 ? 2 : n < 100 ? 1 : 0;
+  return `${n.toFixed(digits)} ${units[i]}`;
+}
+
+function fmtDuration(sec) {
+  if (!isFinite(sec) || sec < 0) return '';
+  sec = Math.round(sec);
+  const h = Math.floor(sec / 3600);
+  const m = Math.floor((sec % 3600) / 60);
+  const s = sec % 60;
+  if (h) return `${h} س ${m} د`;
+  if (m) return `${m} د ${s} ث`;
+  return `${s} ث`;
+}
+
+function limitLabel(bytes) {
+  return bytes ? `${fmtBytes(bytes)}/s` : 'من غير حد';
+}
+
+function category(name) {
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  for (const [cat, list] of Object.entries(CATEGORIES)) if (list.includes(ext)) return cat;
+  return '';
+}
+
+function extLabel(name) {
+  const parts = name.split('.');
+  return parts.length > 1 ? parts.pop().slice(0, 4).toUpperCase() : 'FILE';
+}
+
+function isLive(v) {
+  return v.status === 'downloading' || v.status === 'connecting' || v.status === 'waiting';
+}
+
+function groupOf(status) {
+  return status === 'connecting' || status === 'downloading' || status === 'waiting' ? 'active' : status;
+}
+
+function toast(text, kind = '') {
+  const el = document.createElement('div');
+  el.className = `toast ${kind}`;
+  el.textContent = text;
+  $('#toasts').append(el);
+  setTimeout(() => el.remove(), 4500);
+}
+
+async function call(cmd, args) {
+  try {
+    return await invoke(cmd, args);
+  } catch (e) {
+    toast(String(e), 'error');
+    throw e;
+  }
+}
+
+// ---------- rendering ----------
+
+function createRow(id) {
+  const el = $('#row-tpl').content.firstElementChild.cloneNode(true);
+  el.dataset.id = id;
+  return el;
+}
+
+function renderBar(bar, v) {
+  const total = v.size;
+  const live = v.status === 'downloading' || v.status === 'connecting';
+  // A video's earlier streams are done; yt-dlp's own downloads have no segments.
+  const offset = v.video ? v.video.doneBytes : 0;
+  if (!total) {
+    bar.classList.toggle('indeterminate', live);
+    bar.replaceChildren();
+    if (v.status === 'completed') {
+      const seg = document.createElement('div');
+      seg.className = 'seg';
+      seg.style.insetInlineStart = '0';
+      seg.style.width = '100%';
+      bar.append(seg);
+    }
+    return;
+  }
+  bar.classList.remove('indeterminate');
+  const segs = v.status === 'completed' || v.video?.merging
+    ? [{ start: 0, end: total - 1, pos: total, active: false }]
+    : v.video?.viaYtdlp
+      ? [{ start: 0, end: total - 1, pos: v.downloaded, active: live }]
+      : [
+        ...(offset ? [{ start: 0, end: offset - 1, pos: offset, active: false }] : []),
+        ...[...v.segments].sort((a, b) => a.start - b.start)
+          .map((s) => ({ ...s, start: s.start + offset, end: s.end + offset, pos: s.pos + offset })),
+      ];
+  while (bar.children.length < segs.length) {
+    const d = document.createElement('div');
+    d.className = 'seg';
+    bar.append(d);
+  }
+  while (bar.children.length > segs.length) bar.lastChild.remove();
+  segs.forEach((s, i) => {
+    const d = bar.children[i];
+    const done = Math.min(s.pos, s.end + 1) - s.start;
+    d.style.insetInlineStart = `${(s.start / total) * 100}%`;
+    d.style.width = `${(done / total) * 100}%`;
+    d.classList.toggle('active', live && s.active && s.pos <= s.end);
+  });
+}
+
+function render(v) {
+  let el = rows.get(v.id);
+  if (!el) {
+    el = createRow(v.id);
+    rows.set(v.id, el);
+    // Newest first.
+    const list = $('#list');
+    const after = [...list.children].find((r) => items.get(r.dataset.id)?.createdAt < v.createdAt);
+    list.insertBefore(el, after || null);
+  }
+  const name = v.fileName || v.video?.title || v.url;
+  const live = isLive(v);
+  const merging = live && v.video?.merging;
+  el.className = `row ${v.status}`;
+
+  const badge = el.querySelector('.badge');
+  badge.className = `badge ${v.video && !v.fileName ? 'video' : category(name)}`;
+  badge.textContent = v.fileName ? extLabel(v.fileName) : v.video ? 'VID' : '…';
+
+  el.querySelector('.name').textContent = name;
+  el.querySelector('.name').title = v.url;
+  const quality = el.querySelector('.quality');
+  quality.hidden = !v.video?.label;
+  quality.textContent = v.video?.label || '';
+  const chip = el.querySelector('.chip');
+  chip.className = `chip ${merging ? 'merging' : v.status}`;
+  chip.textContent = merging ? (v.video.mp3 ? 'بيحوّل لـ MP3' : 'بيجمّع الصوت والصورة')
+    : v.video && v.status === 'connecting' ? 'بيقرا الصفحة'
+      : STATUS_TEXT[v.status] || v.status;
+
+  renderBar(el.querySelector('.bar'), v);
+
+  el.querySelector('.size').textContent = v.status === 'completed'
+    ? fmtBytes(v.size ?? v.downloaded)
+    : `${fmtBytes(v.downloaded)} / ${fmtBytes(v.size)}`;
+  el.querySelector('.pct').textContent = v.size && v.status !== 'completed'
+    ? `${Math.min(100, (v.downloaded / v.size) * 100).toFixed(1)}%` : '';
+  el.querySelector('.speed').textContent = v.status === 'downloading' && !merging ? `${fmtBytes(v.speed)}/s` : '';
+  const eta = v.status === 'downloading' && !merging && v.size && v.speed > 0
+    ? fmtDuration(Math.max(0, v.size - v.downloaded) / v.speed) : '';
+  el.querySelector('.eta').textContent = eta ? `باقي ${eta}` : '';
+  const activeConns = v.segments.filter((s) => s.active && s.pos <= s.end).length;
+  const stream = v.video && v.video.streams.length > 1 && !v.video.viaYtdlp
+    ? ` · ${v.video.stage === 0 ? 'الصورة' : 'الصوت'}` : '';
+  el.querySelector('.conns').textContent = v.status !== 'downloading' || merging ? ''
+    : v.video?.viaYtdlp ? 'بيحمّل عن طريق yt-dlp'
+      : (v.resumable ? `${activeConns} اتصال` : 'اتصال واحد (السيرفر مش بيدعم التقسيم)') + stream;
+  el.querySelector('.limit').textContent = v.speedLimit && v.status !== 'completed'
+    ? `الحد ${limitLabel(v.speedLimit)}` : '';
+  el.querySelector('.err').textContent = ['failed', 'waiting', 'completed'].includes(v.status) ? (v.error || '') : '';
+
+  const toggle = el.querySelector('[data-act=toggle]');
+  toggle.hidden = v.status === 'completed';
+  toggle.innerHTML = live ? ICON.pause : v.status === 'failed' ? ICON.retry : ICON.play;
+  toggle.title = live ? 'إيقاف مؤقت' : v.status === 'failed' ? 'حاول تاني'
+    : v.status === 'queued' ? 'ابدأ دلوقتي من غير ما يستنى' : 'كمّل';
+  toggle.setAttribute('aria-label', toggle.title);
+  el.querySelector('[data-act=open]').hidden = v.status !== 'completed';
+  el.querySelector('[data-act=limit]').hidden = v.status === 'completed';
+
+  el.hidden = filter !== 'all' && groupOf(v.status) !== filter;
+}
+
+function refreshSummary() {
+  const counts = { all: 0, active: 0, queued: 0, paused: 0, completed: 0, failed: 0 };
+  let speed = 0;
+  for (const v of items.values()) {
+    counts.all++;
+    counts[groupOf(v.status)]++;
+    if (v.status === 'downloading') speed += v.speed;
+  }
+  for (const [k, n] of Object.entries(counts)) {
+    document.querySelector(`[data-count=${k}]`).textContent = n;
+  }
+  $('#total-speed').textContent = `${fmtBytes(speed)}/s`;
+  const anyVisible = [...rows.values()].some((r) => !r.hidden);
+  $('#empty').classList.toggle('show', !anyVisible);
+}
+
+function upsert(v) {
+  const prev = items.get(v.id);
+  items.set(v.id, v);
+  render(v);
+  refreshSummary();
+  if (prev && prev.status !== 'completed' && v.status === 'completed') {
+    toast(`خلص: ${v.fileName}`, 'ok');
+  } else if (prev && prev.status !== 'failed' && v.status === 'failed') {
+    toast(`فشل: ${v.fileName || v.video?.title || v.url}\n${v.error || ''}`, 'error');
+  }
+}
+
+function drop(id) {
+  items.delete(id);
+  rows.get(id)?.remove();
+  rows.delete(id);
+  refreshSummary();
+}
+
+// ---------- adding downloads ----------
+
+function extractUrls(text) {
+  return (text.match(/https?:\/\/[^\s"'<>]+/gi) || []).map((u) => u.trim());
+}
+
+// Pages yt-dlp reads; a link to them is a page, not a file.
+const VIDEO_SITES = /^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|twitter\.com|x\.com|twitch\.tv|reddit\.com|redd\.it|soundcloud\.com|bilibili\.com|ok\.ru|vk\.com|rumble\.com|streamable\.com|bitchute\.com|odysee\.com|ted\.com|archive\.org\/details)(\/|$)/i;
+
+function isVideoPage(url) {
+  return VIDEO_SITES.test(url);
+}
+
+async function addUrls(urls, dir, connections) {
+  let added = 0;
+  for (const url of urls) {
+    try {
+      upsert(await call('add_download', { url, dir: dir || null, connections: connections || null }));
+      added++;
+    } catch { /* toast already shown */ }
+  }
+  return added;
+}
+
+$('#quick-add').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const input = $('#url');
+  const urls = extractUrls(input.value);
+  if (!urls.length) {
+    toast('الصق رابط يبدأ بـ http أو https', 'error');
+    return;
+  }
+  if (urls.length === 1 && isVideoPage(urls[0])) {
+    openVideoDialog(urls[0]);
+    input.value = '';
+    return;
+  }
+  if (await addUrls(urls)) input.value = '';
+});
+
+function fillSelect(select, values, label, current) {
+  select.replaceChildren(...values.map((v) => {
+    const o = document.createElement('option');
+    o.value = v;
+    o.textContent = label(v);
+    o.selected = v === current;
+    return o;
+  }));
+}
+
+function openAddDialog(text = '') {
+  $('#add-urls').value = text || $('#url').value;
+  $('#add-dir').value = settings.downloadDir;
+  fillSelect($('#add-conns'), CONNECTION_CHOICES, (n) => `${n}`, settings.connections);
+  $('#add-dialog').showModal();
+  $('#add-urls').focus();
+}
+
+$('#open-add').addEventListener('click', () => openAddDialog());
+
+$('#add-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const urls = extractUrls($('#add-urls').value);
+  if (!urls.length) {
+    toast('مفيش روابط صحيحة', 'error');
+    return;
+  }
+  await addUrls(urls, $('#add-dir').value.trim(), Number($('#add-conns').value));
+  $('#url').value = '';
+  $('#add-dialog').close();
+});
+
+// Ctrl+V anywhere outside a text field adds the pasted links.
+document.addEventListener('paste', (e) => {
+  if (e.target.closest('input, textarea')) return;
+  const text = e.clipboardData.getData('text');
+  const urls = extractUrls(text);
+  if (urls.length === 1 && isVideoPage(urls[0])) openVideoDialog(urls[0]);
+  else if (urls.length === 1) addUrls(urls);
+  else if (urls.length > 1) openAddDialog(urls.join('\n'));
+});
+
+// ---------- video ----------
+
+let videoInfo = null;
+let tools = null;
+let installing = false;
+
+function show(id, on) {
+  document.getElementById(id).hidden = !on;
+}
+
+function toolsText(t) {
+  if (!t.ytdlp) return 'مش متسطّبة';
+  const parts = [`yt-dlp ${t.ytdlpVersion || ''}`.trim()];
+  parts.push(t.ffmpeg ? 'ffmpeg ✓' : 'من غير ffmpeg');
+  if (!t.jsRuntime) parts.push('من غير deno (يوتيوب ممكن يقل)');
+  return parts.join(' · ');
+}
+
+// yt-dlp versions are dates (2026.03.03); sites change faster than that.
+function ytdlpIsOld(t) {
+  const m = /^(\d{4})\.(\d{2})\.(\d{2})/.exec(t?.ytdlpVersion || '');
+  if (!m) return false;
+  const age = Date.now() - new Date(+m[1], +m[2] - 1, +m[3]).getTime();
+  return age > 45 * 24 * 3600 * 1000;
+}
+
+async function refreshTools() {
+  tools = await invoke('video_tools');
+  $('#tools-status').textContent = toolsText(tools) + (ytdlpIsOld(tools) ? ' · قديمة، حدّثها' : '');
+  return tools;
+}
+
+function openVideoDialog(url = '') {
+  videoInfo = null;
+  $('#video-url').value = url;
+  $('#video-dir').value = settings.downloadDir;
+  ['video-tools', 'video-loading', 'video-error', 'video-meta', 'video-stale'].forEach((id) => show(id, false));
+  $('#video-go').disabled = true;
+  $('#video-go').textContent = 'حمّل';
+  if (!$('#video-dialog').open) $('#video-dialog').showModal();
+  if (url) fetchVideo();
+  else $('#video-url').focus();
+}
+
+async function fetchVideo() {
+  const url = extractUrls($('#video-url').value)[0];
+  if (!url) {
+    toast('الصق رابط صفحة الفيديو', 'error');
+    return;
+  }
+  ['video-tools', 'video-error', 'video-meta'].forEach((id) => show(id, false));
+  $('#video-go').disabled = true;
+  const t = tools || await refreshTools();
+  if (!t.ytdlp) {
+    show('video-tools', true);
+    return;
+  }
+  show('video-stale', ytdlpIsOld(t));
+  show('video-loading', true);
+  try {
+    const info = await invoke('video_info', { url });
+    if ($('#video-url').value.trim() !== url && extractUrls($('#video-url').value)[0] !== url) return;
+    videoInfo = info;
+    renderVideo(info);
+  } catch (e) {
+    $('#video-error-text').textContent = String(e);
+    show('video-error', true);
+  } finally {
+    show('video-loading', false);
+  }
+}
+
+function renderVideo(info) {
+  const thumb = $('#video-thumb');
+  if (info.thumbnail?.startsWith('https://')) thumb.src = info.thumbnail;
+  else thumb.removeAttribute('src');
+  $('#video-title').textContent = info.title;
+  const list = info.entries || null;
+  $('#video-sub').textContent = [info.uploader, info.site,
+    list ? `قايمة فيها ${list.length} فيديو` : info.duration ? fmtDuration(info.duration) : '']
+    .filter(Boolean).join(' · ');
+  show('video-list-hint', !list && !!playlistLink(info.url));
+  const subs = info.subtitles || [];
+  $('#video-subs').replaceChildren(new Option('من غير ترجمة', ''), ...subs.map((s) => new Option(s.name, s.lang)));
+  // Arabic by default when the video has it.
+  $('#video-subs').value = subs.find((s) => s.lang.startsWith('ar') && !list)?.lang || '';
+  syncSubsRow();
+  show('playlist', !!list);
+  if (list) renderPlaylist(list);
+  else $('#video-go').textContent = 'حمّل';
+  $('#video-options').replaceChildren(...info.options.map((o, i) => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'radio';
+    input.name = 'quality';
+    input.value = i;
+    input.checked = i === 0;
+    const name = document.createElement('b');
+    name.textContent = o.label;
+    const meta = document.createElement('small');
+    meta.textContent = `${o.ext.toUpperCase()}${o.size ? ` · ${fmtBytes(o.size)}` : ''}`;
+    label.append(input, name, meta);
+    return label;
+  }));
+  show('video-meta', true);
+  $('#video-go').disabled = false;
+  $('#video-go').focus();
+}
+
+// A YouTube video opened from inside a playlist: the playlist's own link.
+function playlistLink(url) {
+  try {
+    const u = new URL(url);
+    const list = u.searchParams.get('list');
+    if (!list || !/(^|\.)(youtube\.com|youtu\.be)$/.test(u.hostname)) return null;
+    return `https://www.youtube.com/playlist?list=${encodeURIComponent(list)}`;
+  } catch {
+    return null;
+  }
+}
+
+$('#video-whole-list').addEventListener('click', () => {
+  const link = videoInfo && playlistLink(videoInfo.url);
+  if (!link) return;
+  $('#video-url').value = link;
+  fetchVideo();
+});
+
+function renderPlaylist(list) {
+  $('#playlist-items').replaceChildren(...list.map((e, i) => {
+    const label = document.createElement('label');
+    const box = document.createElement('input');
+    box.type = 'checkbox';
+    box.checked = true;
+    box.dataset.index = i;
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = i + 1;
+    const t = document.createElement('span');
+    t.className = 't';
+    t.textContent = e.title;
+    t.title = e.title;
+    t.dir = 'auto';
+    const d = document.createElement('span');
+    d.className = 'd';
+    d.textContent = e.duration ? fmtDuration(e.duration) : '';
+    label.append(box, n, t, d);
+    return label;
+  }));
+  updatePlaylistCount();
+}
+
+function pickedEntries() {
+  return [...document.querySelectorAll('#playlist-items input:checked')].map((b) => Number(b.dataset.index));
+}
+
+function updatePlaylistCount() {
+  const total = videoInfo?.entries?.length || 0;
+  const n = pickedEntries().length;
+  $('#playlist-count').textContent = `اخترت ${n} من ${total}`;
+  $('#video-go').textContent = n ? `حمّل ${n} فيديو` : 'حمّل';
+  $('#video-go').disabled = n === 0;
+}
+
+$('#playlist-items').addEventListener('change', updatePlaylistCount);
+
+function chosenOption() {
+  const picked = document.querySelector('#video-options input:checked');
+  return videoInfo?.options[Number(picked?.value ?? 0)];
+}
+
+// No subtitles for audio downloads.
+function syncSubsRow() {
+  const has = (videoInfo?.subtitles || []).length > 0;
+  show('video-subs-row', has && !chosenOption()?.audioOnly);
+}
+$('#video-options').addEventListener('change', syncSubsRow);
+$('#playlist-all').addEventListener('click', () => {
+  document.querySelectorAll('#playlist-items input').forEach((b) => { b.checked = true; });
+  updatePlaylistCount();
+});
+$('#playlist-none').addEventListener('click', () => {
+  document.querySelectorAll('#playlist-items input').forEach((b) => { b.checked = false; });
+  updatePlaylistCount();
+});
+
+$('#open-video').addEventListener('click', () => {
+  const url = extractUrls($('#url').value)[0] || '';
+  $('#url').value = '';
+  openVideoDialog(url);
+});
+$('#video-fetch').addEventListener('click', fetchVideo);
+$('#video-url').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') {
+    e.preventDefault();
+    fetchVideo();
+  }
+});
+
+$('#video-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!videoInfo) return;
+  const choice = videoInfo.options[Number(new FormData(e.target).get('quality') ?? 0)];
+  const extra = {
+    audioOnly: !!choice.audioOnly,
+    mp3: !!choice.mp3,
+    subs: choice.audioOnly ? '' : $('#video-subs').value,
+  };
+  if (videoInfo.entries) {
+    const picked = pickedEntries();
+    try {
+      const views = await call('add_playlist', {
+        playlist: {
+          title: videoInfo.title,
+          format: choice.format,
+          label: choice.label,
+          dir: $('#video-dir').value.trim() || null,
+          subfolder: $('#playlist-folder').checked,
+          numbered: $('#playlist-numbered').checked,
+          ...extra,
+          entries: picked.map((i) => ({ ...videoInfo.entries[i], index: i + 1 })),
+        },
+      });
+      views.forEach(upsert);
+      $('#video-dialog').close();
+      toast(`اتضاف ${views.length} فيديو، وهيتحمّلوا بالترتيب`, 'ok');
+    } catch { /* toast shown */ }
+    return;
+  }
+  try {
+    upsert(await call('add_video', {
+      video: {
+        url: videoInfo.url,
+        format: choice.format,
+        label: choice.label,
+        title: videoInfo.title,
+        thumbnail: videoInfo.thumbnail || null,
+        dir: $('#video-dir').value.trim() || null,
+        ...extra,
+      },
+    }));
+    $('#video-dialog').close();
+  } catch { /* toast shown */ }
+});
+
+const TOOL_NAMES = { 'yt-dlp': 'yt-dlp', ffmpeg: 'ffmpeg', deno: 'deno' };
+
+document.querySelectorAll('[data-install-tools]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    if (installing) return;
+    installing = true;
+    document.querySelectorAll('[data-install-tools]').forEach((b) => { b.disabled = true; });
+    try {
+      tools = await call('install_video_tools');
+      $('#tools-status').textContent = toolsText(tools);
+      show('video-stale', false);
+      document.querySelectorAll('[data-tools-progress]').forEach((el) => { el.textContent = 'خلاص ✓'; });
+      toast('أدوات الفيديو جاهزة', 'ok');
+      if ($('#video-dialog').open && $('#video-url').value.trim()) fetchVideo();
+    } catch {
+      document.querySelectorAll('[data-tools-progress]').forEach((el) => { el.textContent = ''; });
+    } finally {
+      installing = false;
+      document.querySelectorAll('[data-install-tools]').forEach((b) => { b.disabled = false; });
+    }
+  });
+});
+
+// ---------- settings ----------
+
+$('#open-settings').addEventListener('click', () => {
+  $('#set-dir').value = settings.downloadDir;
+  fillSelect($('#set-conns'), CONNECTION_CHOICES, (n) => `${n}`, settings.connections);
+  fillSelect($('#set-limit'), LIMIT_CHOICES, limitLabel, settings.globalLimit);
+  $('#set-startup').checked = settings.launchAtStartup;
+  fillSelect($('#set-max'), MAX_CHOICES, (n) => `${n}`, settings.maxActive);
+  $('#set-notify').checked = settings.notify;
+  $('#set-sort').checked = settings.sortByType;
+  $('#set-autoupdate').checked = settings.autoUpdate;
+  $('#update-status').textContent = '';
+  $('#set-schedule').checked = settings.scheduleOn;
+  $('#set-sched-start').value = settings.scheduleStart;
+  $('#set-sched-end').value = settings.scheduleEnd;
+  syncScheduleFields();
+  $('#settings-dialog').showModal();
+  refreshTools().catch(() => {});
+});
+
+$('#settings-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  try {
+    settings = await call('save_settings', {
+      settings: {
+        downloadDir: $('#set-dir').value.trim(),
+        connections: Number($('#set-conns').value),
+        globalLimit: Number($('#set-limit').value),
+        launchAtStartup: $('#set-startup').checked,
+        maxActive: Number($('#set-max').value),
+        notify: $('#set-notify').checked,
+        sortByType: $('#set-sort').checked,
+        autoUpdate: $('#set-autoupdate').checked,
+        scheduleOn: $('#set-schedule').checked,
+        scheduleStart: $('#set-sched-start').value || '02:00',
+        scheduleEnd: $('#set-sched-end').value,
+      },
+    });
+    renderScheduleNote();
+    $('#settings-dialog').close();
+    toast('اتحفظت الإعدادات', 'ok');
+  } catch { /* toast shown */ }
+});
+
+const MAX_CHOICES = [1, 2, 3, 4, 5, 6, 8, 10];
+
+function syncScheduleFields() {
+  $('#schedule-times').classList.toggle('off', !$('#set-schedule').checked);
+}
+$('#set-schedule').addEventListener('change', syncScheduleFields);
+
+function renderScheduleNote() {
+  const note = $('#schedule-note');
+  note.hidden = !settings.scheduleOn;
+  note.textContent = settings.scheduleEnd
+    ? `مجدول من ${settings.scheduleStart} لـ ${settings.scheduleEnd}`
+    : `مجدول من ${settings.scheduleStart}`;
+  note.title = 'التحميلات اللي في الطابور بتبدأ في الوقت ده بس (من الإعدادات)';
+}
+
+// ---------- after everything is done ----------
+
+function showPower(action) {
+  document.querySelectorAll('[data-power]').forEach((b) => {
+    const on = b.dataset.power === action;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', on);
+  });
+}
+
+document.querySelectorAll('[data-power]').forEach((btn) => {
+  btn.setAttribute('role', 'radio');
+  btn.addEventListener('click', () => {
+    const action = btn.dataset.power;
+    showPower(action);
+    call('set_after_done', { action }).catch(() => {});
+    if (action !== 'nothing') toast(`تمام، ${POWER_TEXT[action]} لما كل التحميلات تخلص`, 'ok');
+  });
+});
+
+let powerTimer = null;
+function startPowerCountdown({ action, seconds }) {
+  showPower('nothing');
+  $('#power-title').textContent = `${POWER_TEXT[action] || ''} كمان`;
+  let left = seconds;
+  const tick = () => { $('#power-count').textContent = `${left}`; left--; };
+  tick();
+  clearInterval(powerTimer);
+  powerTimer = setInterval(() => {
+    if (left < 0) { clearInterval(powerTimer); return; }
+    tick();
+  }, 1000);
+  $('#power-dialog').showModal();
+}
+$('#power-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  clearInterval(powerTimer);
+  await call('set_after_done', { action: 'nothing' }).catch(() => {});
+  $('#power-dialog').close();
+  toast('اتلغى', 'ok');
+});
+$('#power-dialog').addEventListener('cancel', (e) => e.preventDefault());
+
+document.querySelectorAll('[data-pick]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const dir = await call('pick_folder');
+    if (dir) document.getElementById(btn.dataset.pick).value = dir;
+  });
+});
+
+document.querySelectorAll('[data-close]').forEach((btn) => {
+  btn.addEventListener('click', () => btn.closest('dialog').close());
+});
+
+// ---------- row actions ----------
+
+let pendingId = null;
+
+$('#list').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-act]');
+  if (!btn) return;
+  const id = btn.closest('.row').dataset.id;
+  const v = items.get(id);
+  if (!v) return;
+  switch (btn.dataset.act) {
+    case 'toggle':
+      if (isLive(v)) await call('pause_download', { id });
+      else await call('resume_download', { id });
+      break;
+    case 'open':
+      await call('open_download', { id });
+      break;
+    case 'folder':
+      await call('reveal_download', { id });
+      break;
+    case 'limit':
+      pendingId = id;
+      $('#limit-name').textContent = v.fileName || v.video?.title || v.url;
+      fillSelect($('#limit-value'), LIMIT_CHOICES, limitLabel, v.speedLimit);
+      $('#limit-dialog').showModal();
+      break;
+    case 'remove':
+      pendingId = id;
+      $('#remove-name').textContent = v.fileName || v.video?.title || v.url;
+      $('#remove-file').checked = false;
+      $('#remove-file-row').hidden = v.status !== 'completed';
+      $('#remove-dialog').showModal();
+      break;
+  }
+});
+
+// Double-click a finished download to open it.
+$('#list').addEventListener('dblclick', (e) => {
+  const row = e.target.closest('.row');
+  if (row && !e.target.closest('button') && items.get(row.dataset.id)?.status === 'completed') {
+    call('open_download', { id: row.dataset.id }).catch(() => {});
+  }
+});
+
+$('#limit-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  await call('set_speed_limit', { id: pendingId, limit: Number($('#limit-value').value) }).catch(() => {});
+  $('#limit-dialog').close();
+});
+
+$('#remove-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const id = pendingId;
+  try {
+    await call('remove_download', { id, deleteFile: $('#remove-file').checked });
+    drop(id);
+  } catch { /* toast shown */ }
+  $('#remove-dialog').close();
+});
+
+// ---------- filters ----------
+
+document.querySelectorAll('.tab').forEach((tab) => {
+  tab.addEventListener('click', () => {
+    filter = tab.dataset.filter;
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t === tab));
+    $('#list-title').textContent = tab.querySelector('.nm').textContent;
+    for (const v of items.values()) render(v);
+    refreshSummary();
+  });
+});
+
+// ---------- updates ----------
+
+let pendingUpdate = null;
+
+function showUpdate(info) {
+  pendingUpdate = info;
+  $('#update-version').textContent = `${info.current} ← ${info.version}`;
+  $('#update-notes').textContent = info.notes || '';
+  $('#update-card').hidden = false;
+}
+
+// quiet: the automatic check says nothing when it can't reach GitHub.
+async function checkUpdate(quiet) {
+  try {
+    const info = await invoke('check_update');
+    if (info) showUpdate(info);
+    return info;
+  } catch (err) {
+    if (!quiet) throw err;
+    return null;
+  }
+}
+
+$('#check-update').addEventListener('click', async () => {
+  const status = $('#update-status');
+  const btn = $('#check-update');
+  btn.disabled = true;
+  status.textContent = 'بيدوّر…';
+  try {
+    const info = await checkUpdate(false);
+    status.textContent = info ? `في نسخة جديدة: ${info.version}، دوس "حدّث دلوقتي" على اليمين` : 'انت على آخر نسخة';
+  } catch (err) {
+    status.textContent = `${err}`;
+  } finally {
+    btn.disabled = false;
+  }
+});
+
+$('#update-go').addEventListener('click', async () => {
+  if (!pendingUpdate) return;
+  const btn = $('#update-go');
+  btn.disabled = true;
+  btn.textContent = 'بينزّل…';
+  $('#update-progress').hidden = false;
+  $('#update-progress').textContent = '';
+  try {
+    await invoke('install_update');
+  } catch (err) {
+    toast(`${err}`, 'error');
+    btn.disabled = false;
+    btn.textContent = 'حدّث دلوقتي';
+    $('#update-progress').hidden = true;
+  }
+});
+
+// ---------- start ----------
+
+(async function init() {
+  settings = await invoke('get_settings');
+  renderScheduleNote();
+  showPower(await invoke('get_after_done'));
+  const list = await invoke('list_downloads');
+  // The engine returns newest first; insert oldest first so each goes on top.
+  for (const v of list.reverse()) upsert(v);
+  refreshSummary();
+  await listen('download', (event) => {
+    // Ignore events for rows the user already removed.
+    if (items.has(event.payload.id) || ['connecting', 'queued'].includes(event.payload.status)) upsert(event.payload);
+  });
+  await listen('after-done', (event) => startPowerCountdown(event.payload));
+  await listen('video-request', (event) => openVideoDialog(event.payload.url));
+  await listen('tools-progress', ({ payload: p }) => {
+    const pct = p.total ? ` ${Math.floor((p.done / p.total) * 100)}%` : ` ${fmtBytes(p.done)}`;
+    document.querySelectorAll('[data-tools-progress]').forEach((el) => {
+      el.textContent = `بينزّل ${TOOL_NAMES[p.tool] || p.tool}…${pct}`;
+    });
+  });
+  await listen('update-progress', ({ payload: p }) => {
+    $('#update-progress').textContent = p.total
+      ? `${Math.floor((p.done / p.total) * 100)}% · ${fmtBytes(p.done)} من ${fmtBytes(p.total)}`
+      : fmtBytes(p.done);
+    if (p.total && p.done >= p.total) $('#update-go').textContent = 'بيسطّب…';
+  });
+  $('#app-version').textContent = await invoke('app_version');
+  // Look for a new version a little after starting, then twice a day.
+  setTimeout(() => { if (settings.autoUpdate) checkUpdate(true); }, 8000);
+  setInterval(() => { if (settings.autoUpdate) checkUpdate(true); }, 12 * 60 * 60 * 1000);
+  $('#url').focus();
+})();

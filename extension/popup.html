@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <link rel="stylesheet" href="popup.css">
+</head>
+<body>
+  <header>
+    <img src="icons/32.png" alt="">
+    <strong>سهم</strong>
+  </header>
+
+  <div id="status" class="status">بيدوّر على البرنامج…</div>
+
+  <button id="grab-video" class="grab" type="button" hidden>حمّل فيديو الصفحة دي</button>
+
+  <label class="row">
+    <span>ابعت التحميلات لسهم</span>
+    <input type="checkbox" id="enabled">
+  </label>
+
+  <label class="row">
+    <span>سيب الملفات الأصغر من</span>
+    <select id="minSize">
+      <option value="0">مفيش حد</option>
+      <option value="1">1 MB</option>
+      <option value="5">5 MB</option>
+      <option value="20">20 MB</option>
+      <option value="100">100 MB</option>
+    </select>
+  </label>
+
+  <p class="hint">كليك يمين على أي رابط ← <b>حمّل بسهم</b><br>أو على أي فيديو ← <b>حمّل الفيديو اللي في الصفحة دي</b></p>
+  <script src="popup.js"></script>
+</body>
+</html>

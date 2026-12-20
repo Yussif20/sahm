@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>سهم</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header id="top">
+    <div id="brand">
+      <span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 6v4.2M15.4 6v4.2" opacity=".82"/><path d="M12 4.5v7.5M7.5 14l4.5 4.3 4.5-4.3"/></svg></span>
+      <span>سهم</span>
+    </div>
+    <form id="quick-add" class="quick-add">
+      <div class="search">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+        <input id="url" type="text" dir="ltr" placeholder="الصق رابط التحميل هنا" autocomplete="off" spellcheck="false">
+      </div>
+      <button class="btn primary" type="submit">تحميل</button>
+      <button class="btn" type="button" id="open-video" title="يوتيوب وفيسبوك وتيك توك ومواقع تانية كتير">فيديو</button>
+      <button class="btn" type="button" id="open-add" title="روابط كتير وإعدادات التحميل">متقدم</button>
+    </form>
+    <button class="btn round" id="open-settings" title="الإعدادات" aria-label="الإعدادات">
+      <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
+    </button>
+  </header>
+
+  <div id="body">
+    <aside id="left">
+      <div class="head">اعرض</div>
+      <button class="frow tab active" data-filter="all"><span class="nm">كل التحميلات</span><b class="val" data-count="all">0</b></button>
+      <button class="frow tab" data-filter="active"><span class="nm">شغال</span><b class="val" data-count="active">0</b></button>
+      <button class="frow tab" data-filter="queued"><span class="nm">في الطابور</span><b class="val" data-count="queued">0</b></button>
+      <button class="frow tab" data-filter="paused"><span class="nm">متوقف</span><b class="val" data-count="paused">0</b></button>
+      <button class="frow tab" data-filter="completed"><span class="nm">خلص</span><b class="val" data-count="completed">0</b></button>
+      <button class="frow tab" data-filter="failed"><span class="nm">فشل</span><b class="val" data-count="failed">0</b></button>
+
+      <div class="head">لما الكل يخلص</div>
+      <div id="after-done" role="radiogroup" aria-label="لما الكل يخلص">
+        <button class="frow power" data-power="nothing"><span class="nm">ولا حاجة</span></button>
+        <button class="frow power" data-power="sleep"><span class="nm">نيّم الكمبيوتر</span></button>
+        <button class="frow power" data-power="shutdown"><span class="nm">اقفل الكمبيوتر</span></button>
+      </div>
+      <div id="schedule-note" class="sched" hidden></div>
+
+      <div id="update-card" class="update-card" hidden>
+        <b>في نسخة جديدة من سهم</b>
+        <span id="update-version" dir="ltr"></span>
+        <small id="update-notes"></small>
+        <small id="update-progress" hidden></small>
+        <button class="btn primary small" type="button" id="update-go">حدّث دلوقتي</button>
+        <small class="muted">التحميلات الشغالة هتكمّل لوحدها بعد التحديث.</small>
+      </div>
+    </aside>
+
+    <section id="right">
+      <div class="head" id="list-head">
+        <span id="list-title">كل التحميلات</span>
+        <span class="grow"></span>
+        <span>السرعة الكلية</span>
+        <strong id="total-speed" dir="ltr">0 B/s</strong>
+      </div>
+      <main id="list" class="list"></main>
+      <div id="empty" class="empty">
+        <span class="mark big"><svg viewBox="0 0 24 24"><path d="M8.6 6v4.2M15.4 6v4.2" opacity=".82"/><path d="M12 4.5v7.5M7.5 14l4.5 4.3 4.5-4.3"/></svg></span>
+        <p>مفيش تحميلات هنا</p>
+        <small>الصق رابط فوق، أو اضغط Ctrl+V في أي حتة</small>
+      </div>
+    </section>
+  </div>
+
+  <footer id="hint">
+    <span><b>Ctrl+V</b> الصق رابط · <b>دبل كليك</b> يفتح الملف اللي خلص · <b>X</b> يخبّي سهم جنب الساعة</span>
+  </footer>
+
+  <template id="row-tpl">
+    <article class="row">
+      <div class="badge"></div>
+      <div class="info">
+        <div class="line1">
+          <span class="name"></span>
+          <span class="quality" hidden></span>
+          <span class="chip"></span>
+        </div>
+        <div class="bar"></div>
+        <div class="line2">
+          <span class="size" dir="ltr"></span>
+          <span class="pct" dir="ltr"></span>
+          <span class="speed" dir="ltr"></span>
+          <span class="eta"></span>
+          <span class="conns"></span>
+          <span class="limit"></span>
+        </div>
+        <div class="err"></div>
+      </div>
+      <div class="actions">
+        <button class="icon-btn" data-act="toggle"></button>
+        <button class="icon-btn" data-act="open" title="افتح الملف" aria-label="افتح الملف">
+          <svg viewBox="0 0 24 24"><path d="M14 3h7v7M10 14 21 3M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
+        </button>
+        <button class="icon-btn" data-act="folder" title="افتح الفولدر" aria-label="افتح الفولدر">
+          <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
+        </button>
+        <button class="icon-btn" data-act="limit" title="حدد السرعة" aria-label="حدد السرعة">
+          <svg viewBox="0 0 24 24"><path d="M12 14l4-4M3.3 17a9 9 0 1 1 17.4 0"/></svg>
+        </button>
+        <button class="icon-btn danger" data-act="remove" title="امسح" aria-label="امسح">
+          <svg viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg>
+        </button>
+      </div>
+    </article>
+  </template>
+
+  <dialog id="add-dialog">
+    <form>
+      <h2>تحميل جديد</h2>
+      <label>الروابط <small>(كل رابط في سطر)</small>
+        <textarea id="add-urls" dir="ltr" rows="5" spellcheck="false"></textarea>
+      </label>
+      <label>يتحفظ في
+        <div class="folder-pick">
+          <input id="add-dir" type="text" dir="ltr">
+          <button class="btn" type="button" data-pick="add-dir">اختار</button>
+        </div>
+      </label>
+      <label>عدد الاتصالات
+        <select id="add-conns"></select>
+      </label>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit">ابدأ التحميل</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="video-dialog">
+    <form>
+      <h2>تحميل فيديو</h2>
+      <div class="folder-pick">
+        <input id="video-url" type="text" dir="ltr" placeholder="رابط صفحة الفيديو" autocomplete="off" spellcheck="false">
+        <button class="btn" type="button" id="video-fetch">هات الجودات</button>
+      </div>
+      <div id="video-tools" class="note" hidden>
+        <p>عشان سهم يحمّل من مواقع الفيديو محتاج أدوات مجانية: <b>yt-dlp</b> و <b>ffmpeg</b> (حوالي 200 ميجا، مرة واحدة بس).</p>
+        <button class="btn primary" type="button" data-install-tools>نزّل الأدوات</button>
+        <span class="muted" data-tools-progress></span>
+      </div>
+      <div id="video-stale" class="note" hidden>
+        <p>نسخة yt-dlp اللي عندك قديمة، فالمواقع (خصوصاً يوتيوب) ممكن تظهر جودة واحدة بس أو تفشل.</p>
+        <button class="btn primary" type="button" data-install-tools>حدّث yt-dlp دلوقتي</button>
+        <span class="muted" data-tools-progress></span>
+      </div>
+      <div id="video-loading" class="muted" hidden>بيقرا الصفحة ويجيب الجودات…</div>
+      <div id="video-error" class="note error" hidden>
+        <p id="video-error-text"></p>
+        <small class="muted">لو المشكلة في يوتيوب غالباً yt-dlp محتاج تحديث.</small>
+        <button class="btn" type="button" data-install-tools>حدّث yt-dlp</button>
+        <span class="muted" data-tools-progress></span>
+      </div>
+      <div id="video-meta" hidden>
+        <div class="video-head">
+          <img id="video-thumb" alt="" referrerpolicy="no-referrer">
+          <div>
+            <strong id="video-title"></strong>
+            <small id="video-sub" class="muted"></small>
+          </div>
+        </div>
+        <div id="video-list-hint" class="note" hidden>
+          <p>الفيديو ده جزء من قايمة تشغيل.</p>
+          <button class="btn" type="button" id="video-whole-list">هات القايمة كلها</button>
+        </div>
+        <div id="video-options" class="options" role="radiogroup" aria-label="الجودة"></div>
+        <label id="video-subs-row" hidden>الترجمة
+          <select id="video-subs"></select>
+          <small>ملف الترجمة (srt) بينزل جنب الفيديو بنفس الاسم، والمشغّل بيقراه لوحده.</small>
+        </label>
+        <div id="playlist" hidden>
+          <div class="playlist-bar">
+            <b id="playlist-count"></b>
+            <button class="btn small" type="button" id="playlist-all">اختار الكل</button>
+            <button class="btn small" type="button" id="playlist-none">شيل الكل</button>
+          </div>
+          <div id="playlist-items" class="playlist-items"></div>
+          <label class="check"><input type="checkbox" id="playlist-folder" checked> حطهم في فولدر باسم القايمة</label>
+          <label class="check"><input type="checkbox" id="playlist-numbered" checked> رقّم الملفات بترتيب القايمة (01 - ، 02 - …)</label>
+          <small class="muted">الجودة اللي هتختارها هتتحمّل لكل الفيديوهات، ولو فيديو مفيهوش الجودة دي هياخد أقرب جودة أقل منها.</small>
+        </div>
+        <label>يتحفظ في
+          <div class="folder-pick">
+            <input id="video-dir" type="text" dir="ltr">
+            <button class="btn" type="button" data-pick="video-dir">اختار</button>
+          </div>
+        </label>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit" id="video-go" disabled>حمّل</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="settings-dialog" class="wide">
+    <form>
+      <h2>الإعدادات</h2>
+      <div class="setlist">
+        <div class="head">التحميل</div>
+        <div class="srow stack">
+          <span class="sl">فولدر التحميل</span>
+          <div class="folder-pick">
+            <input id="set-dir" type="text" dir="ltr">
+            <button class="btn" type="button" data-pick="set-dir">اختار</button>
+          </div>
+        </div>
+        <label class="srow"><span class="sl">عدد الاتصالات لكل تحميل<small>أكتر = أسرع غالباً، بس في سيرفرات بتمنع الاتصالات الكتير</small></span><select id="set-conns"></select></label>
+        <label class="srow"><span class="sl">كام تحميل يشتغلوا في نفس الوقت<small>الباقي يستنى في الطابور ويبدأ لوحده</small></span><select id="set-max"></select></label>
+        <label class="srow"><span class="sl">أقصى سرعة لكل التحميلات مع بعض<small>عشان النت ما يقعش على باقي اللي في البيت</small></span><select id="set-limit"></select></label>
+        <label class="srow toggle"><span class="sl">رتّب الملفات في فولدرات حسب نوعها<small>Videos، Music، Programs، Compressed…</small></span><input type="checkbox" id="set-sort"><i class="sw"></i></label>
+
+        <div class="head">الجدولة</div>
+        <label class="srow toggle"><span class="sl">التحميلات اللي في الطابور تبدأ في وقت معيّن بس</span><input type="checkbox" id="set-schedule"><i class="sw"></i></label>
+        <div class="srow schedule-times" id="schedule-times">
+          <span class="sl">من <input type="time" id="set-sched-start"> لحد <input type="time" id="set-sched-end"><small>سيب "لحد" فاضي لو عايزه يكمّل لحد ما يخلص. ولو الوقت خلص والتحميل لسه شغال، هيرجع الطابور ويكمّل في الميعاد الجاي.</small></span>
+        </div>
+
+        <div class="head">عام</div>
+        <label class="srow toggle"><span class="sl">إشعار من الويندوز لما التحميل يخلص أو يفشل</span><input type="checkbox" id="set-notify"><i class="sw"></i></label>
+        <label class="srow toggle"><span class="sl">شغّل سهم مع الويندوز<small>بيفضل مستخبي جنب الساعة</small></span><input type="checkbox" id="set-startup"><i class="sw"></i></label>
+        <label class="srow toggle"><span class="sl">دوّر على نسخ جديدة من سهم لوحده<small>بيقولّك بس، ومش بيحدّث غير لما تدوس</small></span><input type="checkbox" id="set-autoupdate"><i class="sw"></i></label>
+        <div class="srow"><span class="sl">نسخة سهم <span id="app-version" dir="ltr"></span><small id="update-status"></small></span><button class="btn" type="button" id="check-update">دوّر على تحديث</button></div>
+        <div class="srow"><span class="sl">أدوات الفيديو<small id="tools-status">…</small><small data-tools-progress></small></span><button class="btn" type="button" data-install-tools>نزّل / حدّث</button></div>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit">حفظ</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="power-dialog">
+    <form>
+      <h2 id="power-title"></h2>
+      <p class="muted">كل التحميلات خلصت. لو مش عايز كده دوس إلغاء.</p>
+      <p class="countdown" id="power-count" dir="ltr"></p>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit">إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="limit-dialog">
+    <form>
+      <h2>أقصى سرعة للتحميل ده</h2>
+      <p class="muted" id="limit-name"></p>
+      <select id="limit-value"></select>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit">تطبيق</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="remove-dialog">
+    <form>
+      <h2>تمسح التحميل ده؟</h2>
+      <p class="muted" id="remove-name"></p>
+      <label class="check" id="remove-file-row">
+        <input type="checkbox" id="remove-file"> امسح الملف من الجهاز كمان
+      </label>
+      <div class="dialog-actions">
+        <button class="btn danger" type="submit">امسح</button>
+        <button class="btn" type="button" data-close>إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toasts" aria-live="polite"></div>
+  <script src="main.js"></script>
+</body>
+</html>

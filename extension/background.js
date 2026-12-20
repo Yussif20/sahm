@@ -1,0 +1,213 @@
+// Hands browser downloads to the Sahm app running on this machine.
+
+const SAHM = 'http://127.0.0.1:47201';
+const DEFAULTS = { enabled: true, minSizeMB: 1 };
+
+async function getSettings() {
+  return { ...DEFAULTS, ...(await chrome.storage.local.get(Object.keys(DEFAULTS))) };
+}
+
+async function sahmRunning() {
+  try {
+    const r = await fetch(`${SAHM}/ping`, { signal: AbortSignal.timeout(1500) });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+async function cookieHeader(url) {
+  try {
+    const list = await chrome.cookies.getAll({ url });
+    return list.map((c) => `${c.name}=${c.value}`).join('; ') || null;
+  } catch {
+    return null;
+  }
+}
+
+// ---------- the headers Chrome really sent ----------
+// Some servers answer only requests that look exactly like the browser's.
+// Chrome's own request headers are kept for a short while so a download
+// handed to Sahm can carry the same ones. They never leave this machine.
+
+const SENT_TTL = 2 * 60 * 1000;
+const SENT_MAX = 300;
+const sent = new Map(); // url -> { headers: [[name, value]], at }
+// Headers that describe this one connection, not the browser: never forwarded.
+const SKIP = /^(host|connection|content-length|range|if-.*|accept-encoding|te|upgrade|keep-alive|proxy-.*|expect|transfer-encoding)$/i;
+
+chrome.webRequest.onSendHeaders.addListener(
+  (d) => {
+    if (d.method !== 'GET' || !d.requestHeaders) return;
+    sent.delete(d.url); // re-insert so the newest stays last
+    sent.set(d.url, {
+      headers: d.requestHeaders.filter((h) => h.value && !SKIP.test(h.name)).map((h) => [h.name, h.value]),
+      at: Date.now(),
+    });
+    if (sent.size > SENT_MAX) sent.delete(sent.keys().next().value);
+  },
+  { urls: ['http://*/*', 'https://*/*'], types: ['main_frame', 'sub_frame', 'media', 'other', 'xmlhttprequest'] },
+  ['requestHeaders', 'extraHeaders'], // extraHeaders: include Cookie, Referer, Origin
+);
+
+function sentHeaders(...urls) {
+  for (const u of urls) {
+    const e = u && sent.get(u);
+    if (e && Date.now() - e.at < SENT_TTL) return e.headers;
+  }
+  return null;
+}
+
+async function sendToSahm({ url, fileName, referrer, media = false, headers = null }) {
+  const cookies = await cookieHeader(url);
+  const res = await fetch(`${SAHM}/add`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      url,
+      fileName: fileName || null,
+      referrer: referrer || null,
+      cookies,
+      // Sessions and signed media links are often tied to the browser's user
+      // agent, so send it along with cookies or for media. Otherwise Sahm uses its own.
+      userAgent: cookies || media ? navigator.userAgent : null,
+      // Chrome's exact request, when we saw it; wins over the guesses above.
+      headers: headers || sentHeaders(url),
+    }),
+    // Sahm first checks it can fetch the file (up to 10 s).
+    signal: AbortSignal.timeout(15000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  flashBadge('✓', '#36c98a');
+}
+
+async function activeTabUrl() {
+  try {
+    const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    return /^https?:/i.test(tab?.url || '') ? tab.url : null;
+  } catch {
+    return null;
+  }
+}
+
+// Sites whose pages Sahm reads with yt-dlp (a quality picker opens in the app).
+const VIDEO_SITES = /^https?:\/\/([^/]+\.)?(youtube\.com|youtu\.be|vimeo\.com|dailymotion\.com|dai\.ly|facebook\.com|fb\.watch|instagram\.com|tiktok\.com|twitter\.com|x\.com|twitch\.tv|reddit\.com|redd\.it|soundcloud\.com|bilibili\.com|ok\.ru|vk\.com|rumble\.com|streamable\.com|bitchute\.com|odysee\.com|ted\.com|archive\.org\/details)(\/|$)/i;
+
+async function sendVideoPage(url) {
+  const res = await fetch(`${SAHM}/video`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url }),
+    signal: AbortSignal.timeout(5000),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  flashBadge('✓', '#36c98a');
+}
+
+function flashBadge(text, color) {
+  chrome.action.setBadgeBackgroundColor({ color });
+  chrome.action.setBadgeText({ text });
+  setTimeout(() => chrome.action.setBadgeText({ text: '' }), 3000);
+}
+
+function baseName(path) {
+  return (path || '').split(/[\\/]/).pop();
+}
+
+async function shouldTake(item) {
+  const settings = await getSettings();
+  if (!settings.enabled) return false;
+  if (item.byExtensionId === chrome.runtime.id) return false;
+  const url = item.finalUrl || item.url;
+  // blob:, data: and file: downloads only exist inside the browser.
+  if (!/^https?:/i.test(url)) return false;
+  const size = item.totalBytes > 0 ? item.totalBytes : item.fileSize;
+  if (size > 0 && size < settings.minSizeMB * 1024 * 1024) return false;
+  return sahmRunning();
+}
+
+// Decide before Chrome picks a file name, so no "Save as" dialog or partial
+// file appears for downloads Sahm takes over.
+chrome.downloads.onDeterminingFilename.addListener((item, suggest) => {
+  (async () => {
+    if (!(await shouldTake(item))) return suggest();
+    try {
+      await sendToSahm({
+        url: item.finalUrl || item.url,
+        fileName: baseName(item.filename),
+        // Without a referrer from Chrome, the page the user is on is the best guess.
+        referrer: item.referrer || await activeTabUrl(),
+        media: /^(video|audio)\//i.test(item.mime || ''),
+        headers: sentHeaders(item.finalUrl, item.url),
+      });
+    } catch (e) {
+      // Sahm refused or vanished: let Chrome download it as usual.
+      console.warn('Sahm did not take the download:', e);
+      flashBadge('!', '#ff5d6c');
+      return suggest();
+    }
+    await chrome.downloads.cancel(item.id).catch(() => {});
+    await chrome.downloads.erase({ id: item.id }).catch(() => {});
+  })();
+  return true; // we answer asynchronously
+});
+
+chrome.runtime.onInstalled.addListener(() => {
+  chrome.contextMenus.removeAll(() => {
+    chrome.contextMenus.create({ id: 'sahm-link', title: 'حمّل بسهم', contexts: ['link'] });
+    chrome.contextMenus.create({
+      id: 'sahm-media',
+      title: 'حمّل الملف ده بسهم',
+      contexts: ['video', 'audio', 'image'],
+    });
+    chrome.contextMenus.create({
+      id: 'sahm-page-video',
+      title: 'حمّل الفيديو اللي في الصفحة دي بسهم',
+      contexts: ['page', 'video', 'frame'],
+    });
+  });
+});
+
+async function handleMenu(info) {
+  if (info.menuItemId === 'sahm-page-video') {
+    // Players hand the <video> a blob: URL; the page is what yt-dlp can read.
+    const page = info.frameUrl && VIDEO_SITES.test(info.frameUrl) ? info.frameUrl : info.pageUrl;
+    return sendVideoPage(page);
+  }
+  const url = info.menuItemId === 'sahm-link' ? info.linkUrl : info.srcUrl;
+  // A blob: video only lives in the page: let yt-dlp read the page instead.
+  if (info.menuItemId === 'sahm-media' && info.mediaType !== 'image' && !/^https?:/i.test(url || '')) {
+    return sendVideoPage(info.frameUrl || info.pageUrl);
+  }
+  if (!url || !/^https?:/i.test(url)) throw new Error('not an http link');
+  // A link to a video page (not a file): pick the quality in Sahm.
+  if (info.menuItemId === 'sahm-link' && VIDEO_SITES.test(url)) return sendVideoPage(url);
+  // A player inside an iframe checks the Referer against its own page.
+  return sendToSahm({
+    url,
+    referrer: info.frameUrl || info.pageUrl,
+    media: info.menuItemId === 'sahm-media',
+  });
+}
+
+chrome.contextMenus.onClicked.addListener((info) => {
+  handleMenu(info).catch((e) => {
+    console.warn('Sahm did not take it:', e);
+    flashBadge('!', '#ff5d6c');
+  });
+});
+
+chrome.runtime.onMessage.addListener((msg, _sender, reply) => {
+  // The popup asks whether Sahm is running.
+  if (msg === 'status') {
+    sahmRunning().then(reply);
+    return true;
+  }
+  // The popup's "download this page's video" button.
+  if (msg?.type === 'video' && /^https?:/i.test(msg.url || '')) {
+    sendVideoPage(msg.url).then(() => reply({ ok: true }), (e) => reply({ ok: false, error: String(e.message || e) }));
+    return true;
+  }
+});
