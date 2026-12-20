@@ -2,11 +2,12 @@ mod engine;
 mod video;
 mod server;
 mod update;
+mod clipboard;
 
 use std::sync::Arc;
 
 use engine::{AddRequest, AfterDone, Manager, PlaylistRequest, Settings, VideoRequest, View};
-use tauri::{AppHandle, Manager as _, RunEvent, State};
+use tauri::{AppHandle, Emitter, Manager as _, RunEvent, State};
 
 type Mgr<'a> = State<'a, Arc<Manager>>;
 
@@ -147,6 +148,42 @@ async fn install_update(app: AppHandle, m: Mgr<'_>) -> Result<(), String> {
     update::install(app, m.inner().clone()).await
 }
 
+/// The clipboard card asks for its link once it has loaded.
+#[tauri::command]
+fn take_clip(pending: State<clipboard::Pending>) -> Option<clipboard::ClipLink> {
+    pending.0.lock().unwrap().take()
+}
+
+/// "Download" on the clipboard card: a file starts at once, a video page
+/// opens the quality dialog in the main window.
+#[tauri::command]
+fn clip_accept(app: AppHandle, m: Mgr, url: String, kind: String) -> Result<(), String> {
+    clipboard::close(&app);
+    if kind == "video" {
+        server::show_window(&app);
+        let _ = app.emit("video-request", serde_json::json!({ "url": url }));
+        Ok(())
+    } else {
+        m.inner().add(AddRequest { url, ..Default::default() }).map(|_| ())
+    }
+}
+
+#[tauri::command]
+fn clip_dismiss(app: AppHandle) {
+    clipboard::close(&app);
+}
+
+/// "Stop watching" on the card: turns the setting off.
+#[tauri::command]
+fn clip_stop(app: AppHandle, m: Mgr) -> Result<(), String> {
+    clipboard::close(&app);
+    let mut s = m.settings();
+    s.watch_clipboard = false;
+    m.inner().save_settings(s)?;
+    let _ = app.emit("settings-changed", m.settings());
+    Ok(())
+}
+
 #[tauri::command]
 fn open_download(m: Mgr, id: String) -> Result<(), String> {
     m.open(&id, false)
@@ -188,6 +225,8 @@ pub fn run() {
             server::start(app.handle().clone(), manager.clone());
             apply_autostart(app.handle(), manager.settings().launch_at_startup);
             manager.resume_interrupted();
+            app.manage(clipboard::Pending::default());
+            clipboard::start(app.handle().clone(), manager.clone());
             app.manage(manager);
             create_tray(app.handle())?;
             // Started with Windows: stay in the tray until needed.
@@ -227,6 +266,10 @@ pub fn run() {
             app_version,
             check_update,
             install_update,
+            take_clip,
+            clip_accept,
+            clip_dismiss,
+            clip_stop,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Sahm")

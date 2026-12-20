@@ -1,0 +1,27 @@
+/* The small card near the clock that offers a copied link. */
+body.clip {
+  padding: 14px 16px 0;
+  gap: 12px;
+  border: 1px solid var(--line-2);
+  background:
+    radial-gradient(260px 140px at 100% 0%, rgba(124, 77, 255, .22), rgba(124, 77, 255, 0) 70%),
+    radial-gradient(240px 140px at 0% 100%, rgba(236, 72, 153, .14), rgba(236, 72, 153, 0) 70%),
+    var(--bars);
+  font-size: 14px;
+}
+.clip-card { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.clip-card .mark { width: 40px; height: 40px; flex: none; }
+.clip-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.clip-body small { color: var(--secondary); font-size: 12px; }
+#clip-name { text-align: right; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#clip-url { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; }
+.clip-x { width: 30px; height: 30px; align-self: flex-start; }
+.clip-x svg { width: 15px; height: 15px; }
+.clip-actions { display: flex; align-items: center; gap: 8px; }
+.clip-actions .btn { padding: 7px 16px; }
+.clip-stop { border: 0; background: none; color: var(--muted); font-size: 12px; padding: 4px; text-decoration: underline; text-underline-offset: 3px; }
+.clip-stop:hover { color: var(--soft); }
+.clip-timer { margin: auto -16px 0; height: 3px; background: rgba(255, 255, 255, .06); }
+.clip-timer i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #6f42f5, #e03a8c 70%, #ff9a5a); transform-origin: right; }
+body.clip:hover .clip-timer i { animation-play-state: paused !important; }
+@keyframes drain { to { transform: scaleX(0); } }

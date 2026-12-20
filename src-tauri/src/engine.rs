@@ -298,6 +298,8 @@ pub struct Settings {
     pub sort_by_type: bool,
     /// Look for a new version of Sahm when it starts (and twice a day).
     pub auto_update: bool,
+    /// Offer to download links copied anywhere in Windows.
+    pub watch_clipboard: bool,
 }
 
 impl Default for Settings {
@@ -317,6 +319,7 @@ impl Default for Settings {
             schedule_end: "08:00".into(),
             sort_by_type: true,
             auto_update: true,
+            watch_clipboard: true,
         }
     }
 }
@@ -1952,7 +1955,7 @@ fn http_msg(st: StatusCode) -> String {
 }
 
 /// The folder a file of this name goes to when sorting by type.
-fn type_folder(name: &str) -> Option<&'static str> {
+pub(crate) fn type_folder(name: &str) -> Option<&'static str> {
     let ext = split_ext(name).1.trim_start_matches('.').to_lowercase();
     let is = |list: &[&str]| list.contains(&ext.as_str());
     Some(if is(&["mp4", "mkv", "avi", "mov", "webm", "flv", "wmv", "m4v", "ts", "3gp", "mpg", "mpeg"]) {

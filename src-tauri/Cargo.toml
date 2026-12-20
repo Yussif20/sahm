@@ -1,6 +1,6 @@
 [package]
 name = "sahm"
-version = "0.7.0"
+version = "0.8.0"
 description = "Sahm - fast multi-connection download manager"
 edition = "2021"
 
@@ -41,3 +41,6 @@ tauri = { version = "2", features = ["test"] }
 lto = true
 codegen-units = 1
 strip = true
+
+[target."cfg(windows)".dependencies]
+clipboard-win = "5.5.0"

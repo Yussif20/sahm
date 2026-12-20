@@ -609,6 +609,7 @@ $('#open-settings').addEventListener('click', () => {
   $('#set-notify').checked = settings.notify;
   $('#set-sort').checked = settings.sortByType;
   $('#set-autoupdate').checked = settings.autoUpdate;
+  $('#set-clipboard').checked = settings.watchClipboard;
   $('#update-status').textContent = '';
   $('#set-schedule').checked = settings.scheduleOn;
   $('#set-sched-start').value = settings.scheduleStart;
@@ -631,6 +632,7 @@ $('#settings-dialog form').addEventListener('submit', async (e) => {
         notify: $('#set-notify').checked,
         sortByType: $('#set-sort').checked,
         autoUpdate: $('#set-autoupdate').checked,
+        watchClipboard: $('#set-clipboard').checked,
         scheduleOn: $('#set-schedule').checked,
         scheduleStart: $('#set-sched-start').value || '02:00',
         scheduleEnd: $('#set-sched-end').value,
@@ -862,6 +864,8 @@ $('#update-go').addEventListener('click', async () => {
       el.textContent = `بينزّل ${TOOL_NAMES[p.tool] || p.tool}…${pct}`;
     });
   });
+  // "Stop watching" on the clipboard card changes a setting from outside.
+  await listen('settings-changed', (event) => { settings = event.payload; });
   await listen('update-progress', ({ payload: p }) => {
     $('#update-progress').textContent = p.total
       ? `${Math.floor((p.done / p.total) * 100)}% · ${fmtBytes(p.done)} من ${fmtBytes(p.total)}`

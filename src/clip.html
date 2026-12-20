@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <title>سهم</title>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="clip.css">
+</head>
+<body class="clip">
+  <div class="clip-card">
+    <span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.6 6v4.2M15.4 6v4.2" opacity=".82"/><path d="M12 4.5v7.5M7.5 14l4.5 4.3 4.5-4.3"/></svg></span>
+    <div class="clip-body">
+      <small id="clip-head">نسخت رابط تحميل</small>
+      <strong id="clip-name" dir="auto"></strong>
+      <small id="clip-url" dir="ltr"></small>
+    </div>
+    <button class="icon-btn clip-x" id="clip-close" aria-label="اقفل" title="اقفل">
+      <svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+    </button>
+  </div>
+  <div class="clip-actions">
+    <button class="btn primary" id="clip-go">حمّل بسهم</button>
+    <button class="btn" id="clip-skip">تجاهل</button>
+    <span class="grow"></span>
+    <button class="clip-stop" id="clip-stop" title="تقدر ترجّعها من الإعدادات">وقّف المراقبة</button>
+  </div>
+  <div class="clip-timer"><i id="clip-bar"></i></div>
+  <script src="clip.js"></script>
+</body>
+</html>
