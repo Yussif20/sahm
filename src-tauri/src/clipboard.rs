@@ -77,6 +77,11 @@ fn seq() -> u32 {
     clipboard_win::raw::seq_num().map(|n| n.get()).unwrap_or(0)
 }
 
+/// Whatever text is on the clipboard now.
+pub fn current_text() -> Option<String> {
+    read_text()
+}
+
 #[cfg(windows)]
 fn read_text() -> Option<String> {
     clipboard_win::get_clipboard_string().ok()

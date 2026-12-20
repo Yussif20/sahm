@@ -3,6 +3,7 @@ mod video;
 mod server;
 mod update;
 mod clipboard;
+mod hash;
 
 use std::sync::Arc;
 
@@ -184,6 +185,25 @@ fn clip_stop(app: AppHandle, m: Mgr) -> Result<(), String> {
     Ok(())
 }
 
+/// Hashes a finished file and compares it with the hash the user pasted.
+#[tauri::command]
+async fn verify_file(app: AppHandle, m: Mgr<'_>, id: String, expected: Option<String>) -> Result<hash::HashResult, String> {
+    let path = m.finished_path(&id)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        hash::hash_file(&path, expected.as_deref(), |done, total| {
+            let _ = app.emit("hash-progress", serde_json::json!({ "id": id, "done": done, "total": total }));
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A hash the user just copied from the download page, to fill in for them.
+#[tauri::command]
+fn clipboard_hash() -> Option<String> {
+    clipboard::current_text().and_then(|t| hash::find_hash(&t))
+}
+
 #[tauri::command]
 fn open_download(m: Mgr, id: String) -> Result<(), String> {
     m.open(&id, false)
@@ -270,6 +290,8 @@ pub fn run() {
             clip_accept,
             clip_dismiss,
             clip_stop,
+            verify_file,
+            clipboard_hash,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Sahm")

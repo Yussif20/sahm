@@ -99,6 +99,9 @@
         <button class="icon-btn" data-act="open" title="افتح الملف" aria-label="افتح الملف">
           <svg viewBox="0 0 24 24"><path d="M14 3h7v7M10 14 21 3M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></svg>
         </button>
+        <button class="icon-btn" data-act="verify" title="اتأكد إن الملف سليم" aria-label="اتأكد إن الملف سليم">
+          <svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6Z"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
+        </button>
         <button class="icon-btn" data-act="folder" title="افتح الفولدر" aria-label="افتح الفولدر">
           <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>
         </button>
@@ -245,6 +248,33 @@
       <p class="countdown" id="power-count" dir="ltr"></p>
       <div class="dialog-actions">
         <button class="btn primary" type="submit">إلغاء</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="hash-dialog">
+    <form>
+      <h2>اتأكد إن الملف سليم</h2>
+      <p class="muted" id="hash-name" dir="auto"></p>
+      <label>البصمة اللي مكتوبة على صفحة التحميل
+        <input id="hash-expected" type="text" dir="ltr" placeholder="SHA-256 / SHA-1 / MD5" autocomplete="off" spellcheck="false">
+        <small id="hash-hint">لو سيبتها فاضية، سهم هيحسب بصمة SHA-256 وتقارنها انت بعينك.</small>
+      </label>
+      <div id="hash-working" hidden>
+        <div class="bar"><div class="seg active" id="hash-bar"></div></div>
+        <small class="muted" id="hash-progress" dir="ltr"></small>
+      </div>
+      <div id="hash-result" class="verdict" hidden>
+        <b id="hash-verdict"></b>
+        <small id="hash-algo"></small>
+        <div class="hash-value">
+          <code id="hash-value" dir="ltr"></code>
+          <button class="btn small" type="button" id="hash-copy">انسخ</button>
+        </div>
+      </div>
+      <div class="dialog-actions">
+        <button class="btn primary" type="submit" id="hash-go">اتأكد</button>
+        <button class="btn" type="button" data-close>اقفل</button>
       </div>
     </form>
   </dialog>

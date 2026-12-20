@@ -208,6 +208,7 @@ function render(v) {
     : v.status === 'queued' ? 'ابدأ دلوقتي من غير ما يستنى' : 'كمّل';
   toggle.setAttribute('aria-label', toggle.title);
   el.querySelector('[data-act=open]').hidden = v.status !== 'completed';
+  el.querySelector('[data-act=verify]').hidden = v.status !== 'completed';
   el.querySelector('[data-act=limit]').hidden = v.status === 'completed';
 
   el.hidden = filter !== 'all' && groupOf(v.status) !== filter;
@@ -741,6 +742,9 @@ $('#list').addEventListener('click', async (e) => {
       fillSelect($('#limit-value'), LIMIT_CHOICES, limitLabel, v.speedLimit);
       $('#limit-dialog').showModal();
       break;
+    case 'verify':
+      openHashDialog(v);
+      break;
     case 'remove':
       pendingId = id;
       $('#remove-name').textContent = v.fileName || v.video?.title || v.url;
@@ -748,6 +752,79 @@ $('#list').addEventListener('click', async (e) => {
       $('#remove-file-row').hidden = v.status !== 'completed';
       $('#remove-dialog').showModal();
       break;
+  }
+});
+
+// ---------- checking a file's hash ----------
+
+let hashId = null;
+let hashRun = 0;
+
+async function openHashDialog(v) {
+  hashId = v.id;
+  hashRun++;
+  $('#hash-name').textContent = v.fileName || v.video?.title || v.url;
+  $('#hash-expected').value = '';
+  $('#hash-hint').textContent = 'لو سيبتها فاضية، سهم هيحسب بصمة SHA-256 وتقارنها انت بعينك.';
+  $('#hash-working').hidden = true;
+  $('#hash-result').hidden = true;
+  $('#hash-go').disabled = false;
+  $('#hash-dialog').showModal();
+  // Just copied the hash from the download page? Fill it in.
+  const copied = await invoke('clipboard_hash').catch(() => null);
+  if (copied && !$('#hash-expected').value) {
+    $('#hash-expected').value = copied;
+    $('#hash-hint').textContent = 'لقيت بصمة في الحافظة وحطيتها، دوس "اتأكد".';
+  }
+}
+
+$('#hash-dialog form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const run = ++hashRun;
+  const expected = $('#hash-expected').value.trim();
+  $('#hash-go').disabled = true;
+  $('#hash-result').hidden = true;
+  $('#hash-working').hidden = false;
+  $('#hash-bar').style.width = '0%';
+  $('#hash-progress').textContent = '';
+  try {
+    const r = await invoke('verify_file', { id: hashId, expected: expected || null });
+    if (run !== hashRun) return;
+    const box = $('#hash-result');
+    box.classList.remove('ok', 'bad');
+    if (r.matched === true) {
+      box.classList.add('ok');
+      $('#hash-verdict').textContent = '✓ الملف سليم، البصمة مطابقة';
+    } else if (r.matched === false) {
+      box.classList.add('bad');
+      $('#hash-verdict').textContent = '✗ البصمة مختلفة: الملف بايظ أو اتغيّر، الأحسن تحمّله تاني';
+    } else {
+      $('#hash-verdict').textContent = 'دي بصمة الملف، قارنها باللي على الموقع';
+    }
+    $('#hash-algo').textContent = r.algo;
+    $('#hash-value').textContent = r.hash;
+    box.hidden = false;
+  } catch (err) {
+    if (run === hashRun) toast(`${err}`, 'error');
+  } finally {
+    if (run === hashRun) {
+      $('#hash-working').hidden = true;
+      $('#hash-go').disabled = false;
+    }
+  }
+});
+
+$('#hash-expected').addEventListener('input', () => {
+  $('#hash-hint').textContent = 'لو سيبتها فاضية، سهم هيحسب بصمة SHA-256 وتقارنها انت بعينك.';
+  $('#hash-result').hidden = true;
+});
+
+$('#hash-copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText($('#hash-value').textContent);
+    toast('اتنسخت البصمة', 'ok');
+  } catch {
+    toast('مقدرتش أنسخ، حدّد البصمة وانسخها بإيدك', 'error');
   }
 });
 
@@ -866,6 +943,11 @@ $('#update-go').addEventListener('click', async () => {
   });
   // "Stop watching" on the clipboard card changes a setting from outside.
   await listen('settings-changed', (event) => { settings = event.payload; });
+  await listen('hash-progress', ({ payload: p }) => {
+    if (p.id !== hashId || !p.total) return;
+    $('#hash-bar').style.width = `${(p.done / p.total) * 100}%`;
+    $('#hash-progress').textContent = `${fmtBytes(p.done)} / ${fmtBytes(p.total)}`;
+  });
   await listen('update-progress', ({ payload: p }) => {
     $('#update-progress').textContent = p.total
       ? `${Math.floor((p.done / p.total) * 100)}% · ${fmtBytes(p.done)} من ${fmtBytes(p.total)}`

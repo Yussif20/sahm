@@ -1,6 +1,6 @@
 [package]
 name = "sahm"
-version = "0.8.0"
+version = "0.9.0"
 description = "Sahm - fast multi-connection download manager"
 edition = "2021"
 
@@ -33,6 +33,9 @@ tauri-plugin-autostart = "2.7.0"
 tauri-plugin-notification = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tauri-plugin-updater = "2"
+sha2 = "0.11"
+sha1 = "0.11"
+md-5 = "0.11"
 
 [dev-dependencies]
 tauri = { version = "2", features = ["test"] }

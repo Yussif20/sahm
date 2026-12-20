@@ -836,6 +836,15 @@ impl<R: Runtime> Manager<R> {
         }
     }
 
+    /// Where a finished download's file is, for checking its hash.
+    pub fn finished_path(&self, id: &str) -> Result<PathBuf, String> {
+        let rec = self.get(id)?.rec.lock().unwrap().clone();
+        if rec.status != Status::Completed {
+            return Err("التحميل لسه ما خلصش".into());
+        }
+        Ok(rec.final_path())
+    }
+
     pub fn save(&self) {
         let _guard = self.save_lock.lock().unwrap();
         let mut recs: Vec<Record> =
