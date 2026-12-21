@@ -1,4 +1,9 @@
-سهم بقى سهل تبعته لصحابك:
-- إضافة كروم بقت جوّه سهم نفسه. لو مش متركبة، هتلاقي كارت "وصّل سهم بكروم" فوق في الجنب، بيمشّيك في 3 خطوات وبيقولك أول ما الإضافة تشتغل.
-- لينك ثابت لآخر نسخة دايماً: https://github.com/Yussif20/sahm/releases/latest/download/Sahm_setup.exe
-- في الإعدادات بقى فيه سطر "إضافة كروم" يوريك هي متوصّلة ولا لأ.
+سهم بقى بالعربي والإنجليزي:
+- زرار EN / ع فوق جنب الإعدادات، أو من الإعدادات ← عام ← اللغة.
+- الرسايل والإشعارات وقايمة سهم جنب الساعة بتمشي مع اللغة اللي تختارها.
+- إضافة كروم بتمشي مع لغة كروم نفسه.
+
+Sahm now speaks English too:
+- Switch with the EN / ع button next to Settings, or Settings → General → Language.
+- Messages, notifications and the tray menu follow your choice.
+- The Chrome extension follows Chrome's own language.
