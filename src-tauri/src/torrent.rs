@@ -212,18 +212,18 @@ impl Torrents {
         let add = if source.starts_with("magnet:") || source.starts_with("http://") || source.starts_with("https://") {
             AddTorrent::from_url(source.to_string())
         } else {
-            let bytes = std::fs::read(source).map_err(|e| format!("مقدرتش أقرا ملف التورنت: {e}"))?;
+            let bytes = std::fs::read(source).map_err(|e| tr!("مقدرتش أقرا ملف التورنت: {e}", "Couldn't read the torrent file: {e}"))?;
             AddTorrent::from_bytes(bytes)
         };
         let opts = AddTorrentOptions { list_only: true, ..Default::default() };
         let resp = tokio::time::timeout(Duration::from_secs(180), self.session.add_torrent(add, Some(opts)))
             .await
-            .map_err(|_| "مفيش حد شايل التورنت ده دلوقتي (3 دقايق ومحدش رد). جرّب تاني بعدين أو جرّب رابط تاني".to_string())?
+            .map_err(|_| tr!("مفيش حد شايل التورنت ده دلوقتي (3 دقايق ومحدش رد). جرّب تاني بعدين أو جرّب رابط تاني", "No one is sharing this torrent right now (no answer in 3 minutes). Try again later or try another link").to_string())?
             .map_err(|e| explain(&e))?;
         let list = match resp {
             AddTorrentResponse::ListOnly(l) => l,
-            AddTorrentResponse::AlreadyManaged(..) => return Err("التورنت ده موجود في القايمة خلاص".into()),
-            AddTorrentResponse::Added(..) => return Err("حصلت حاجة غريبة، جرّب تاني".into()),
+            AddTorrentResponse::AlreadyManaged(..) => return Err(tr!("التورنت ده موجود في القايمة خلاص", "This torrent is already in the list").into()),
+            AddTorrentResponse::Added(..) => return Err(tr!("حصلت حاجة غريبة، جرّب تاني", "Something odd happened, try again").into()),
         };
         let key = list.info_hash.as_string();
         let name = list.info.name().map(|n| n.to_string()).unwrap_or_else(|| key.clone());
@@ -249,7 +249,7 @@ impl Torrents {
             .lock()
             .unwrap()
             .remove(&req.key)
-            .ok_or_else(|| "افتح التورنت تاني".to_string())?;
+            .ok_or_else(|| tr!("افتح التورنت تاني", "Open the torrent again").to_string())?;
         let dir = req.dir.filter(|d| !d.trim().is_empty()).unwrap_or_else(|| default_dir.to_string());
         // Like any download: straight away if there is room, else the queue.
         let start_now =
@@ -262,7 +262,7 @@ impl Torrents {
             ..Default::default()
         };
         let resp = self.session.add_torrent(AddTorrent::from_bytes(bytes), Some(opts)).await.map_err(|e| explain(&e))?;
-        let handle = resp.into_handle().ok_or_else(|| "مقدرتش أضيف التورنت".to_string())?;
+        let handle = resp.into_handle().ok_or_else(|| tr!("مقدرتش أضيف التورنت", "Couldn't add the torrent").to_string())?;
         let hash = handle.info_hash().as_string();
         self.meta
             .lock()
@@ -276,7 +276,7 @@ impl Torrents {
         let hash = id.strip_prefix(PREFIX).unwrap_or(id);
         self.session
             .with_torrents(|all| all.map(|(_, t)| t.clone()).find(|t| t.info_hash().as_string() == hash))
-            .ok_or_else(|| "التورنت ده مش موجود".to_string())
+            .ok_or_else(|| tr!("التورنت ده مش موجود", "Torrent not found").to_string())
     }
 
     fn all(&self) -> Vec<Arc<ManagedTorrent>> {
@@ -393,7 +393,7 @@ impl Torrents {
     /// Changes which files of a torrent download (at least one).
     pub async fn set_files(&self, id: &str, files: Vec<usize>) -> Result<TorrentDetails, String> {
         if files.is_empty() {
-            return Err("اختار ملف واحد على الأقل".into());
+            return Err(tr!("اختار ملف واحد على الأقل", "Pick at least one file").into());
         }
         let t = self.find(id)?;
         let set: std::collections::HashSet<usize> = files.into_iter().collect();
@@ -586,15 +586,15 @@ fn explain(e: &anyhow::Error) -> String {
 fn explain_text(e: &str) -> String {
     let low = e.to_lowercase();
     if low.contains("invalid magnet") || low.contains("magnet") && low.contains("parse") {
-        "رابط الـ magnet ده مش سليم".into()
+        tr!("رابط الـ magnet ده مش سليم", "This magnet link isn't valid").into()
     } else if low.contains("bencode") || low.contains("deserializ") {
-        "ملف التورنت ده بايظ أو مش ملف تورنت".into()
+        tr!("ملف التورنت ده بايظ أو مش ملف تورنت", "This torrent file is damaged or not a torrent file").into()
     } else if low.contains("no space") || low.contains("disk full") {
-        "المساحة على الهارد خلصت".into()
+        tr!("المساحة على الهارد خلصت", "The disk is full").into()
     } else if low.contains("access is denied") || low.contains("permission denied") {
-        "الويندوز مش مخلّيني أكتب في الفولدر ده، اختار فولدر تاني".into()
+        tr!("الويندوز مش مخلّيني أكتب في الفولدر ده، اختار فولدر تاني", "Windows won't let Sahm write to this folder, pick another one").into()
     } else {
-        format!("التورنت فشل: {e}")
+        tr!("التورنت فشل: {e}", "Torrent failed: {e}")
     }
 }
 

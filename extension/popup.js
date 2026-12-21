@@ -1,3 +1,10 @@
+// Chrome's language: Arabic in an Arabic Chrome, English otherwise.
+const msg = (key, ...subs) => chrome.i18n.getMessage(key, subs);
+document.documentElement.lang = chrome.i18n.getUILanguage();
+document.documentElement.dir = msg('@@bidi_dir');
+document.querySelectorAll('[data-msg]').forEach((el) => { el.textContent = msg(el.dataset.msg); });
+document.querySelectorAll('[data-msg-html]').forEach((el) => { el.innerHTML = msg(el.dataset.msgHtml); });
+
 const enabled = document.getElementById('enabled');
 const minSize = document.getElementById('minSize');
 const status = document.getElementById('status');
@@ -21,8 +28,8 @@ let tabId = null;
 chrome.runtime.sendMessage('status').then(async (running) => {
   status.className = `status ${running ? 'on' : 'off'}`;
   status.textContent = running
-    ? 'سهم شغال، التحميلات هتروحله'
-    : 'سهم مش مفتوح، التحميلات هتفضل في كروم';
+    ? msg('running')
+    : msg('notRunning');
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   pageUrl = tab?.url;
   tabId = tab?.id;
@@ -38,7 +45,7 @@ grabFiles.addEventListener('click', async () => {
   } else {
     grabFiles.disabled = false;
     status.className = 'status off';
-    status.textContent = `سهم ما قدرش يقرا الصفحة: ${res?.error || ''}`;
+    status.textContent = msg('cantReadPage', res?.error || '');
   }
 });
 
@@ -50,6 +57,6 @@ grab.addEventListener('click', async () => {
   } else {
     grab.disabled = false;
     status.className = 'status off';
-    status.textContent = `سهم ما قدرش ياخدها: ${res?.error || ''}`;
+    status.textContent = msg('cantTake', res?.error || '');
   }
 });

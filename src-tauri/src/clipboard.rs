@@ -181,7 +181,7 @@ fn offer(app: &AppHandle, link: ClipLink) {
     // The card's page asks for this once it has loaded.
     *app.state::<Pending>().0.lock().unwrap() = Some(link);
     let mut builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::App("clip.html".into()))
-        .title("سهم")
+        .title(tr!("سهم", "Sahm"))
         .inner_size(WIDTH, HEIGHT)
         .resizable(false)
         .decorations(false)

@@ -54,7 +54,7 @@ pub async fn install(app: AppHandle, manager: Arc<Manager>) -> Result<(), String
         .check()
         .await
         .map_err(explain)?
-        .ok_or_else(|| "انت على آخر نسخة خلاص".to_string())?;
+        .ok_or_else(|| tr!("انت على آخر نسخة خلاص", "You already have the latest version").to_string())?;
 
     let mut done = 0u64;
     let progress = app.clone();
@@ -80,11 +80,11 @@ pub async fn install(app: AppHandle, manager: Arc<Manager>) -> Result<(), String
 fn explain(e: tauri_plugin_updater::Error) -> String {
     use tauri_plugin_updater::Error as E;
     match e {
-        E::Reqwest(_) | E::Network(_) => "مقدرتش أوصل لسيرفر التحديثات، اتأكد من النت".into(),
+        E::Reqwest(_) | E::Network(_) => tr!("مقدرتش أوصل لسيرفر التحديثات، اتأكد من النت", "Couldn't reach the update server, check your internet").into(),
         E::Minisign(_) | E::SignatureUtf8(_) | E::Base64(_) | E::SignedVersionMismatch { .. } | E::MissingSignedVersion => {
-            "التحديث ده مش متوقّع بمفتاح سهم، فمش هيتسطّب".into()
+            tr!("التحديث ده مش متوقّع بمفتاح سهم، فمش هيتسطّب", "This update isn't signed with Sahm's key, so it won't be installed").into()
         }
-        E::ReleaseNotFound => "مفيش نسخة منشورة لسه".into(),
-        other => format!("التحديث فشل: {other}"),
+        E::ReleaseNotFound => tr!("مفيش نسخة منشورة لسه", "No version is published yet").into(),
+        other => tr!("التحديث فشل: {other}", "Update failed: {other}"),
     }
 }

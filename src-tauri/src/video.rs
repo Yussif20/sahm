@@ -16,7 +16,9 @@ use serde_json::Value;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 
-const MISSING: &str = "أدوات الفيديو مش متسطّبة";
+fn missing() -> String {
+    tr!("أدوات الفيديو مش متسطّبة", "The video tools aren't installed")
+}
 const EXTRACT_TIMEOUT: Duration = Duration::from_secs(120);
 
 // ---------- tools ----------
@@ -86,7 +88,7 @@ fn command(program: &Path) -> Command {
 
 impl Tools {
     fn ytdlp(&self) -> Result<Command, String> {
-        let mut c = command(self.ytdlp.as_deref().ok_or(MISSING)?);
+        let mut c = command(self.ytdlp.as_deref().ok_or_else(missing)?);
         c.args(["--no-update", "--no-warnings", "--no-playlist", "--encoding", "utf-8"]);
         if let Some(f) = &self.ffmpeg {
             c.arg("--ffmpeg-location").arg(f);
@@ -134,7 +136,7 @@ pub async fn install(
     mut on: impl FnMut(&str, u64, Option<u64>),
 ) -> Result<(), String> {
     if !cfg!(all(windows, target_arch = "x86_64")) {
-        return Err("التسطيب التلقائي على ويندوز بس دلوقتي. سطّب yt-dlp و ffmpeg من مدير الحزم".into());
+        return Err(tr!("التسطيب التلقائي على ويندوز بس دلوقتي. سطّب yt-dlp و ffmpeg من مدير الحزم", "Automatic install is Windows-only for now. Install yt-dlp and ffmpeg from your package manager").into());
     }
     let dir = tools_dir(data_dir);
     tokio::fs::create_dir_all(&dir).await.map_err(|e| e.to_string())?;
@@ -163,7 +165,7 @@ async fn fetch(
 ) -> Result<(), String> {
     const PARTS: u64 = 8;
     let name = dest.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let fail = move |e: String| format!("مش قادر أحمّل {name}: {e}");
+    let fail = move |e: String| tr!("مش قادر أحمّل {name}: {e}", "Can't download {name}: {e}");
 
     // Follow the redirect once and learn the size.
     let probe = client
@@ -291,7 +293,7 @@ async fn unzip(zip: &Path, dir: &Path, wanted: &'static [&'static str]) -> Resul
         drop(archive);
         let _ = std::fs::remove_file(&zip);
         if found == 0 {
-            return Err(format!("الملف المضغوط مفيهوش {}", wanted.join(", ")));
+            return Err(tr!("الملف المضغوط مفيهوش {}", "The archive doesn't contain {}", wanted.join(", ")));
         }
         Ok(())
     })
@@ -343,7 +345,7 @@ pub struct VideoOption {
 async fn dump(tools: &Tools, url: &str, format: Option<&str>) -> Result<Value, String> {
     let info = run_json(tools, url, format, false).await?;
     if info["_type"] == "playlist" {
-        return Err("الرابط ده قايمة تشغيل؛ افتح فيديو واحد منها".into());
+        return Err(tr!("الرابط ده قايمة تشغيل؛ افتح فيديو واحد منها", "This link is a playlist; open one video from it").into());
     }
     Ok(info)
 }
@@ -363,12 +365,12 @@ async fn run_json(tools: &Tools, url: &str, format: Option<&str>, playlist: bool
     c.arg("--").arg(url); // a "URL" can never pose as an option
     let out = tokio::time::timeout(EXTRACT_TIMEOUT, c.output())
         .await
-        .map_err(|_| "yt-dlp أخد وقت أطول من اللازم، جرّب تاني".to_string())?
-        .map_err(|e| format!("مش قادر أشغّل yt-dlp: {e}"))?;
+        .map_err(|_| tr!("yt-dlp أخد وقت أطول من اللازم، جرّب تاني", "yt-dlp took too long, try again").to_string())?
+        .map_err(|e| tr!("مش قادر أشغّل yt-dlp: {e}", "Can't run yt-dlp: {e}"))?;
     if !out.status.success() {
         return Err(ytdlp_error(&String::from_utf8_lossy(&out.stderr)));
     }
-    serde_json::from_slice(&out.stdout).map_err(|e| format!("رد yt-dlp مش مفهوم: {e}"))
+    serde_json::from_slice(&out.stdout).map_err(|e| tr!("رد yt-dlp مش مفهوم: {e}", "Couldn't understand yt-dlp's answer: {e}"))
 }
 
 /// The videos of a flat playlist dump (nested playlists, like a channel's
@@ -401,7 +403,7 @@ fn playlist_entries(info: &Value) -> Vec<PlaylistEntry> {
     }
     for (i, e) in out.iter_mut().enumerate() {
         if e.title.is_empty() {
-            e.title = format!("فيديو {}", i + 1);
+            e.title = tr!("فيديو {}", "Video {}", i + 1);
         }
     }
     out
@@ -421,7 +423,7 @@ fn playlist_options() -> Vec<VideoOption> {
         })
         .collect();
     v.insert(0, VideoOption {
-        label: "أحسن جودة".into(),
+        label: tr!("أحسن جودة", "Best quality").into(),
         format: "bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b".into(),
         audio_only: false,
         ext: "mp4".into(),
@@ -429,7 +431,7 @@ fn playlist_options() -> Vec<VideoOption> {
         mp3: false,
     });
     v.push(VideoOption {
-        label: "صوت بس".into(),
+        label: tr!("صوت بس", "Audio only").into(),
         format: "ba[ext=m4a]/ba".into(),
         audio_only: true,
         ext: "m4a".into(),
@@ -451,13 +453,13 @@ fn ytdlp_error(stderr: &str) -> String {
     let line = line.split_once("ERROR:").map_or(line, |(_, r)| r).trim();
     let lower = line.to_lowercase();
     if lower.contains("unsupported url") {
-        "الموقع ده مش مدعوم أو الصفحة مفيهاش فيديو".into()
+        tr!("الموقع ده مش مدعوم أو الصفحة مفيهاش فيديو", "This site isn't supported or the page has no video").into()
     } else if lower.contains("sign in") || lower.contains("login") || lower.contains("cookies") {
-        format!("الفيديو محتاج تسجيل دخول: {line}")
+        tr!("الفيديو محتاج تسجيل دخول: {line}", "The video needs a sign-in: {line}")
     } else if lower.contains("private") {
-        format!("الفيديو ده خاص: {line}")
+        tr!("الفيديو ده خاص: {line}", "This video is private: {line}")
     } else if line.is_empty() {
-        "yt-dlp فشل من غير ما يقول السبب".into()
+        tr!("yt-dlp فشل من غير ما يقول السبب", "yt-dlp failed without saying why").into()
     } else {
         format!("yt-dlp: {line}")
     }
@@ -563,7 +565,7 @@ fn options(info: &Value) -> Vec<VideoOption> {
     if out.is_empty() && !usable.is_empty() {
         // Sites that don't report resolutions.
         out.push(VideoOption {
-            label: "أحسن جودة".into(),
+            label: tr!("أحسن جودة", "Best quality").into(),
             format: "bv*+ba/b".into(),
             audio_only: false,
             ext: info["ext"].as_str().unwrap_or("mp4").to_string(),
@@ -573,7 +575,7 @@ fn options(info: &Value) -> Vec<VideoOption> {
     }
     if let Some(a) = best_audio {
         out.push(VideoOption {
-            label: "صوت بس".into(),
+            label: tr!("صوت بس", "Audio only").into(),
             format: "ba[ext=m4a]/ba".into(),
             audio_only: true,
             ext: a["ext"].as_str().unwrap_or("m4a").to_string(),
@@ -624,7 +626,7 @@ fn subtitle_options(info: &Value) -> Vec<SubOption> {
     if let Some(auto) = info["automatic_captions"].as_object() {
         for lang in ["ar", "en"] {
             if auto.contains_key(lang) && !out.iter().any(|s| s.lang == lang) {
-                out.push(SubOption { lang: lang.into(), name: format!("{} (تلقائية)", name_of(lang, &auto[lang])) });
+                out.push(SubOption { lang: lang.into(), name: tr!("{} (تلقائية)", "{} (auto)", name_of(lang, &auto[lang])) });
             }
         }
     }
@@ -643,10 +645,10 @@ pub async fn subtitles(tools: &Tools, page: &str, lang: &str, stem: &Path) -> Re
     c.arg("-o").arg(template).arg("--").arg(page);
     let out = tokio::time::timeout(EXTRACT_TIMEOUT, c.output())
         .await
-        .map_err(|_| "الترجمة أخدت وقت أطول من اللازم".to_string())?
-        .map_err(|e| format!("مش قادر أشغّل yt-dlp: {e}"))?;
+        .map_err(|_| tr!("الترجمة أخدت وقت أطول من اللازم", "The subtitles took too long").to_string())?
+        .map_err(|e| tr!("مش قادر أشغّل yt-dlp: {e}", "Can't run yt-dlp: {e}"))?;
     if !out.status.success() {
-        return Err(format!("ما قدرتش أحمّل الترجمة: {}", ytdlp_error(&String::from_utf8_lossy(&out.stderr))));
+        return Err(tr!("ما قدرتش أحمّل الترجمة: {}", "Couldn't download the subtitles: {}", ytdlp_error(&String::from_utf8_lossy(&out.stderr))));
     }
     let dir = stem.parent().unwrap_or(Path::new("."));
     let base = format!("{}.", stem.file_name().unwrap_or_default().to_string_lossy());
@@ -657,7 +659,7 @@ pub async fn subtitles(tools: &Tools, page: &str, lang: &str, stem: &Path) -> Re
     if found {
         Ok(())
     } else {
-        Err(format!("مفيش ترجمة ({lang}) للفيديو ده"))
+        Err(tr!("مفيش ترجمة ({lang}) للفيديو ده", "No ({lang}) subtitles for this video"))
     }
 }
 
@@ -669,13 +671,13 @@ pub async fn to_mp3(ffmpeg: &Path, input: &Path, out: &Path) -> Result<(), Strin
         .arg(input)
         .args(["-vn", "-c:a", "libmp3lame", "-q:a", "2", "-f", "mp3"])
         .arg(&tmp);
-    let res = c.output().await.map_err(|e| format!("مش قادر أشغّل ffmpeg: {e}"))?;
+    let res = c.output().await.map_err(|e| tr!("مش قادر أشغّل ffmpeg: {e}", "Can't run ffmpeg: {e}"))?;
     if !res.status.success() {
         let _ = tokio::fs::remove_file(&tmp).await;
         let err = String::from_utf8_lossy(&res.stderr);
-        return Err(format!("ما اتحولش لـ MP3: {}", err.lines().last().unwrap_or("").trim()));
+        return Err(tr!("ما اتحولش لـ MP3: {}", "Not converted to MP3: {}", err.lines().last().unwrap_or("").trim()));
     }
-    tokio::fs::rename(&tmp, out).await.map_err(|e| format!("ما اتحولش لـ MP3: {e}"))
+    tokio::fs::rename(&tmp, out).await.map_err(|e| tr!("ما اتحولش لـ MP3: {e}", "Not converted to MP3: {e}"))
 }
 
 pub async fn info(tools: &Tools, url: &str) -> Result<VideoInfo, String> {
@@ -684,7 +686,7 @@ pub async fn info(tools: &Tools, url: &str) -> Result<VideoInfo, String> {
     if info["_type"] == "playlist" {
         let entries = playlist_entries(&info);
         if entries.is_empty() {
-            return Err("القايمة دي فاضية أو مش قادر أقرا الفيديوهات اللي فيها".into());
+            return Err(tr!("القايمة دي فاضية أو مش قادر أقرا الفيديوهات اللي فيها", "This playlist is empty or its videos can't be read").into());
         }
         return Ok(VideoInfo {
             url: url.to_string(),
@@ -695,15 +697,15 @@ pub async fn info(tools: &Tools, url: &str) -> Result<VideoInfo, String> {
             site: text(&info, "extractor_key"),
             options: playlist_options(),
             subtitles: vec![
-                SubOption { lang: "ar".into(), name: "عربي (لو موجودة)".into() },
-                SubOption { lang: "en".into(), name: "English (لو موجودة)".into() },
+                SubOption { lang: "ar".into(), name: tr!("عربي (لو موجودة)", "Arabic (if any)").into() },
+                SubOption { lang: "en".into(), name: tr!("English (لو موجودة)", "English (if any)").into() },
             ],
             entries: Some(entries),
         });
     }
     let options = options(&info);
     if options.is_empty() {
-        return Err("مش لاقي فيديو ينفع يتحمّل في الصفحة دي".into());
+        return Err(tr!("مش لاقي فيديو ينفع يتحمّل في الصفحة دي", "No downloadable video found on this page").into());
     }
     Ok(VideoInfo {
         url: url.to_string(),
@@ -773,7 +775,7 @@ pub async fn resolve(tools: &Tools, url: &str, format: &str) -> Result<Resolved,
         })
         .collect();
     if streams.is_empty() {
-        return Err("مش لاقي الجودة دي".into());
+        return Err(tr!("مش لاقي الجودة دي", "That quality isn't available").into());
     }
     let ext = match streams.as_slice() {
         [one] => one.ext.clone(),
@@ -819,12 +821,11 @@ pub async fn merge(ffmpeg: &Path, inputs: &[PathBuf], out: &Path, ext: &str) -> 
         _ => "matroska",
     };
     c.args(["-c", "copy", "-f", muxer]).arg(out);
-    let res = c.output().await.map_err(|e| format!("مش قادر أشغّل ffmpeg: {e}"))?;
+    let res = c.output().await.map_err(|e| tr!("مش قادر أشغّل ffmpeg: {e}", "Can't run ffmpeg: {e}"))?;
     if !res.status.success() {
         let err = String::from_utf8_lossy(&res.stderr);
         let _ = tokio::fs::remove_file(out).await;
-        return Err(format!(
-            "ffmpeg فشل يدمج الصوت مع الصورة: {}",
+        return Err(tr!("ffmpeg فشل يدمج الصوت مع الصورة: {}", "ffmpeg failed to merge audio and video: {}",
             err.lines().last().unwrap_or("").trim()
         ));
     }
@@ -858,7 +859,7 @@ pub async fn download_with_ytdlp(
         .arg(template)
         .arg("--")
         .arg(url);
-    let mut child = c.spawn().map_err(|e| format!("مش قادر أشغّل yt-dlp: {e}"))?;
+    let mut child = c.spawn().map_err(|e| tr!("مش قادر أشغّل yt-dlp: {e}", "Can't run yt-dlp: {e}"))?;
 
     // Read both pipes: progress can arrive on either.
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(bool, String)>();
@@ -926,7 +927,7 @@ pub async fn download_with_ytdlp(
     if !status.success() {
         return Err(ytdlp_error(&errors));
     }
-    file.map(Some).ok_or_else(|| "yt-dlp خلص بس مش عارف الملف اتحفظ فين".into())
+    file.map(Some).ok_or_else(|| tr!("yt-dlp خلص بس مش عارف الملف اتحفظ فين", "yt-dlp finished but the saved file can't be found").into())
 }
 
 #[cfg(test)]

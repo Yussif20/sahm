@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="ar" dir="rtl">
+<html>
 <head>
   <meta charset="utf-8">
   <link rel="stylesheet" href="popup.css">
@@ -7,28 +7,28 @@
 <body>
   <header>
     <img src="icons/32.png" alt="">
-    <strong>سهم</strong>
+    <strong data-msg="appName">سهم</strong>
   </header>
 
-  <div id="status" class="status">بيدوّر على البرنامج…</div>
+  <div id="status" class="status" data-msg="checking"></div>
 
-  <button id="grab-video" class="grab" type="button" hidden>حمّل فيديو الصفحة دي</button>
-  <button id="grab-files" class="grab alt" type="button" hidden>هات كل الملفات اللي في الصفحة دي</button>
+  <button id="grab-video" class="grab" type="button" hidden data-msg="grabVideo"></button>
+  <button id="grab-files" class="grab alt" type="button" hidden data-msg="grabFiles"></button>
 
   <label class="row">
-    <span>ابعت التحميلات لسهم</span>
+    <span data-msg="sendDownloads"></span>
     <input type="checkbox" id="enabled">
   </label>
 
   <label class="row">
-    <span>زرار "حمّل بسهم" فوق الفيديوهات</span>
+    <span data-msg="videoButtonOption"></span>
     <input type="checkbox" id="videoButton">
   </label>
 
   <label class="row">
-    <span>سيب الملفات الأصغر من</span>
+    <span data-msg="skipSmaller"></span>
     <select id="minSize">
-      <option value="0">مفيش حد</option>
+      <option value="0" data-msg="noLimit"></option>
       <option value="1">1 MB</option>
       <option value="5">5 MB</option>
       <option value="20">20 MB</option>
@@ -36,7 +36,7 @@
     </select>
   </label>
 
-  <p class="hint">كليك يمين على أي رابط ← <b>حمّل بسهم</b><br>أو على أي فيديو ← <b>حمّل الفيديو اللي في الصفحة دي</b><br>أو في أي حتة في الصفحة ← <b>هات كل الملفات</b></p>
+  <p class="hint" data-msg-html="hint"></p>
   <script src="popup.js"></script>
 </body>
 </html>

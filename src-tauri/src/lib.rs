@@ -1,3 +1,5 @@
+#[macro_use]
+mod i18n;
 mod engine;
 mod video;
 mod server;
@@ -25,7 +27,7 @@ impl TorrentSlot {
         self.0.get()
     }
     fn need(&self) -> Result<&Arc<torrent::Torrents>, String> {
-        self.get().ok_or_else(|| "التورنت لسه بيشتغل، جرّب كمان ثانية".to_string())
+        self.get().ok_or_else(|| tr!("التورنت لسه بيشتغل، جرّب كمان ثانية", "Torrents are still starting, try again in a second").to_string())
     }
 }
 
@@ -178,7 +180,7 @@ fn extension_dir(app: &AppHandle) -> Result<std::path::PathBuf, String> {
     if cfg!(debug_assertions) && source.join("manifest.json").exists() {
         return std::fs::canonicalize(&source).map_err(|e| e.to_string());
     }
-    Err("فولدر الإضافة مش موجود، سطّب سهم تاني".into())
+    Err(tr!("فولدر الإضافة مش موجود، سطّب سهم تاني", "The extension folder is missing, reinstall Sahm").into())
 }
 
 #[derive(serde::Serialize)]
@@ -213,12 +215,12 @@ fn open_chrome_extensions() -> Result<(), String> {
             places.push(std::path::Path::new(&base).join(r"Google\Chrome\Application\chrome.exe"));
         }
     }
-    let chrome = places.into_iter().find(|p| p.exists()).ok_or("مش لاقي Google Chrome على الجهاز ده")?;
+    let chrome = places.into_iter().find(|p| p.exists()).ok_or_else(|| tr!("مش لاقي Google Chrome على الجهاز ده", "Google Chrome isn't on this PC"))?;
     std::process::Command::new(chrome)
         .arg("chrome://extensions/")
         .spawn()
         .map(|_| ())
-        .map_err(|e| format!("مش قادر أفتح كروم: {e}"))
+        .map_err(|e| tr!("مش قادر أفتح كروم: {e}", "Can't open Chrome: {e}"))
 }
 
 /// Lists the files a web page links to.
@@ -259,6 +261,7 @@ fn get_settings(m: Mgr) -> Settings {
 fn save_settings(app: AppHandle, m: Mgr, settings: Settings) -> Result<Settings, String> {
     let s = m.inner().save_settings(settings)?;
     apply_autostart(&app, s.launch_at_startup);
+    let _ = set_tray_menu(&app);
     Ok(s)
 }
 
@@ -273,16 +276,29 @@ fn apply_autostart(app: &AppHandle, on: bool) {
     let _ = if on { launcher.enable() } else { launcher.disable() };
 }
 
+fn tray_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem};
+    let open = MenuItem::with_id(app, "open", tr!("افتح سهم", "Open Sahm"), true, None::<&str>)?;
+    let quit = MenuItem::with_id(app, "quit", tr!("اقفل سهم خالص", "Quit Sahm"), true, None::<&str>)?;
+    Menu::with_items(app, &[&open, &quit])
+}
+
+/// The tray menu again, in the language just chosen.
+fn set_tray_menu(app: &AppHandle) -> tauri::Result<()> {
+    if let Some(tray) = app.tray_by_id("main") {
+        tray.set_menu(Some(tray_menu(app)?))?;
+        tray.set_tooltip(Some(tr!("سهم", "Sahm")))?;
+    }
+    Ok(())
+}
+
 /// The icon next to the clock: click to open, right-click for the menu.
 fn create_tray(app: &AppHandle) -> tauri::Result<()> {
-    use tauri::menu::{Menu, MenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 
-    let open = MenuItem::with_id(app, "open", "افتح سهم", true, None::<&str>)?;
-    let quit = MenuItem::with_id(app, "quit", "اقفل سهم خالص", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &quit])?;
+    let menu = tray_menu(app)?;
     let mut tray = TrayIconBuilder::with_id("main")
-        .tooltip("سهم")
+        .tooltip(tr!("سهم", "Sahm"))
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, e| match e.id.as_ref() {
@@ -364,7 +380,7 @@ async fn verify_file(app: AppHandle, m: Mgr<'_>, t: Tor<'_>, id: String, expecte
     let path = if is_torrent(&id) {
         let p = t.need()?.path(&id)?;
         if p.is_dir() {
-            return Err("التورنت ده فيه كذا ملف، والتورنت أصلاً بيتأكد من كل حتة وهو بينزّلها".into());
+            return Err(tr!("التورنت ده فيه كذا ملف، والتورنت أصلاً بيتأكد من كل حتة وهو بينزّلها", "This torrent has several files, and torrents already check every piece as they download"));
         }
         p
     } else {
@@ -447,7 +463,7 @@ impl torrent::Host for TorrentHost {
     }
     fn report(&self, active: usize, busy: bool, finished: Option<&torrent::TorrentView>) {
         if let Some(v) = finished {
-            self.0.notify_text("خلص التورنت", &v.file_name);
+            self.0.notify_text(&tr!("خلص التورنت", "Torrent finished"), &v.file_name);
         }
         self.0.torrents_report(active, busy, finished.is_some());
     }

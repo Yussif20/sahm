@@ -40,31 +40,31 @@ pub struct Page {
 }
 
 pub async fn grab(client: &Client, url: &str) -> Result<Page, String> {
-    let page_url = Url::parse(url.trim()).map_err(|_| "الرابط مش صحيح".to_string())?;
+    let page_url = Url::parse(url.trim()).map_err(|_| tr!("الرابط مش صحيح", "The link is not valid").to_string())?;
     if !matches!(page_url.scheme(), "http" | "https") {
-        return Err("الرابط لازم يبدأ بـ http أو https".into());
+        return Err(tr!("الرابط لازم يبدأ بـ http أو https", "The link must start with http or https").into());
     }
     let resp = tokio::time::timeout(Duration::from_secs(30), client.get(page_url.clone()).header(USER_AGENT, BROWSER_UA).send())
         .await
-        .map_err(|_| "الصفحة ما ردتش".to_string())?
-        .map_err(|e| format!("مقدرتش أفتح الصفحة: {e}"))?;
+        .map_err(|_| tr!("الصفحة ما ردتش", "The page didn't answer").to_string())?
+        .map_err(|e| tr!("مقدرتش أفتح الصفحة: {e}", "Couldn't open the page: {e}"))?;
     let status = resp.status();
     if !status.is_success() {
         return Err(match status {
-            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => "الصفحة دي محتاجة تسجيل دخول أو رافضة سهم".into(),
-            StatusCode::NOT_FOUND => "الصفحة دي مش موجودة".into(),
-            s => format!("الصفحة ردت بخطأ {}", s.as_u16()),
+            StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED => tr!("الصفحة دي محتاجة تسجيل دخول أو رافضة سهم", "This page needs a sign-in or refuses Sahm").into(),
+            StatusCode::NOT_FOUND => tr!("الصفحة دي مش موجودة", "This page doesn't exist").into(),
+            s => tr!("الصفحة ردت بخطأ {}", "The page answered with error {}", s.as_u16()),
         });
     }
     let final_url = resp.url().clone();
     let ctype = resp.headers().get(CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();
     if !ctype.is_empty() && !ctype.contains("html") && !ctype.contains("xml") && !ctype.contains("text") {
-        return Err("الرابط ده ملف مش صفحة. الصقه فوق وحمّله على طول".into());
+        return Err(tr!("الرابط ده ملف مش صفحة. الصقه فوق وحمّله على طول", "This link is a file, not a page. Paste it at the top and download it directly").into());
     }
     let mut body = Vec::new();
     let mut stream = resp.bytes_stream();
     while let Some(chunk) = stream.next().await {
-        let chunk = chunk.map_err(|e| format!("الصفحة وقفت في النص: {e}"))?;
+        let chunk = chunk.map_err(|e| tr!("الصفحة وقفت في النص: {e}", "The page stopped halfway: {e}"))?;
         body.extend_from_slice(&chunk);
         if body.len() > MAX_PAGE {
             break;

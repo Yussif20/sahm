@@ -23,6 +23,7 @@
       <button class="btn" type="button" id="open-grab" title="هات كل الملفات اللي في صفحة وانت تختار">من صفحة</button>
       <button class="btn" type="button" id="open-add" title="روابط كتير وإعدادات التحميل">متقدم</button>
     </form>
+    <button class="btn round lang-btn" id="lang-toggle" type="button"></button>
     <button class="btn round" id="open-settings" title="الإعدادات" aria-label="الإعدادات">
       <svg viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg>
     </button>
@@ -434,6 +435,7 @@
         <label class="srow"><span class="sl">أقصى سرعة رفع للتورنت<small>عشان الرفع ما يبطّأش النت عندك</small></span><select id="set-upload"></select></label>
 
         <div class="head">عام</div>
+        <label class="srow"><span class="sl">اللغة · Language</span><select id="set-lang"><option value="ar">العربية</option><option value="en">English</option></select></label>
         <label class="srow toggle"><span class="sl">راقب الروابط اللي بتنسخها<small>لما تنسخ رابط ملف أو فيديو في أي برنامج، يطلعلك كارت صغير جنب الساعة يسألك تحمّله</small></span><input type="checkbox" id="set-clipboard"><i class="sw"></i></label>
         <label class="srow toggle"><span class="sl">إشعار من الويندوز لما التحميل يخلص أو يفشل</span><input type="checkbox" id="set-notify"><i class="sw"></i></label>
         <label class="srow toggle"><span class="sl">شغّل سهم مع الويندوز<small>بيفضل مستخبي جنب الساعة</small></span><input type="checkbox" id="set-startup"><i class="sw"></i></label>
@@ -514,6 +516,7 @@
   </dialog>
 
   <div id="toasts" aria-live="polite"></div>
+  <script src="i18n.js"></script>
   <script src="main.js"></script>
 </body>
 </html>

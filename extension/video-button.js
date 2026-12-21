@@ -1,4 +1,4 @@
-// The "حمّل بسهم" button over videos playing in a page (runs in every frame).
+// The "Download with Sahm" button over videos playing in a page (runs in every frame).
 // It only shows a button; the extension's worker finds the real video address.
 (() => {
   if (window.__sahmVideoButton) return;
@@ -6,7 +6,9 @@
 
   const MIN_W = 200;
   const MIN_H = 110;
-  const LABEL = 'حمّل بسهم';
+  const msg = (key) => chrome.i18n.getMessage(key);
+  const LABEL = msg('buttonLabel');
+  const DIR = msg('@@bidi_dir');
   let enabled = true;
   let host = null;
   let btn = null;
@@ -28,7 +30,7 @@
     const root = host.attachShadow({ mode: 'closed' });
     root.innerHTML = `<style>
       button { all: initial; box-sizing: border-box; display: inline-flex; align-items: center; gap: 7px; height: 32px;
-        padding: 0 14px 0 11px; border-radius: 16px; cursor: pointer; direction: rtl; white-space: nowrap;
+        padding: 0 14px 0 11px; border-radius: 16px; cursor: pointer; direction: ${DIR}; white-space: nowrap;
         background: linear-gradient(135deg, #6f42f5, #d6307f 65%, #f2783a 125%); color: #fff;
         font: 700 13px/1 Tajawal, "Segoe UI", Tahoma, system-ui, sans-serif;
         box-shadow: 0 6px 18px rgba(0, 0, 0, .4), inset 0 0 0 1px rgba(255, 255, 255, .18);
@@ -36,7 +38,7 @@
       button:hover { opacity: 1; transform: translateY(-1px); }
       button:disabled { cursor: default; }
       svg { width: 16px; height: 16px; flex: none; fill: none; stroke: #fff; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-    </style><button type="button" title="حمّل الفيديو ده بسهم"><svg viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span></span></button>`;
+    </style><button type="button" title="${msg('buttonTitle')}"><svg viewBox="0 0 24 24"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg><span></span></button>`;
     btn = root.querySelector('button');
     label = root.querySelector('span');
     label.textContent = LABEL;
@@ -114,15 +116,15 @@
   async function send() {
     if (!current || btn.disabled) return;
     btn.disabled = true;
-    label.textContent = 'بيبعت لسهم…';
+    label.textContent = msg('sending');
     const src = current.currentSrc || current.src || '';
     let res;
     try {
       res = await chrome.runtime.sendMessage({ type: 'video-button', src, pageUrl: location.href, title: document.title });
     } catch {
-      res = { ok: false, error: 'اعمل Reload للصفحة' }; // the extension was updated meanwhile
+      res = { ok: false, error: msg('reloadPage') }; // the extension was updated meanwhile
     }
-    label.textContent = res?.ok ? 'اتبعت لسهم ✓' : res?.error || 'سهم مش شغال';
+    label.textContent = res?.ok ? msg('sent') : res?.error || msg('sahmNotRunning');
     setTimeout(() => {
       btn.disabled = false;
       label.textContent = LABEL;

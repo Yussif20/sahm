@@ -9,16 +9,19 @@ let filter = 'all';
 let settings = null;
 
 const STATUS_TEXT = {
-  connecting: 'بيتصل',
-  downloading: 'شغال',
-  paused: 'متوقف',
-  completed: 'خلص',
-  failed: 'فشل',
-  queued: 'في الطابور',
-  waiting: 'مستني النت',
+  connecting: L('بيتصل', 'Connecting'),
+  downloading: L('شغال', 'Downloading'),
+  paused: L('متوقف', 'Paused'),
+  completed: L('خلص', 'Done'),
+  failed: L('فشل', 'Failed'),
+  queued: L('في الطابور', 'Queued'),
+  waiting: L('مستني النت', 'Waiting for internet'),
 };
 
-const POWER_TEXT = { sleep: 'الكمبيوتر هينام', shutdown: 'الكمبيوتر هيقفل' };
+const POWER_TEXT = {
+  sleep: L('الكمبيوتر هينام', 'The PC will sleep'),
+  shutdown: L('الكمبيوتر هيقفل', 'The PC will shut down'),
+};
 
 const CATEGORIES = {
   video: ['mp4', 'mkv', 'avi', 'mov', 'webm', 'flv', 'wmv', 'm4v', 'ts', '3gp'],
@@ -41,7 +44,7 @@ const LIMIT_CHOICES = [0, 64, 128, 256, 512, 1024, 2048, 5120, 10240].map((k) =>
 // ---------- formatting ----------
 
 function fmtBytes(n) {
-  if (n == null) return '؟';
+  if (n == null) return '?';
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   let i = 0;
   while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
@@ -55,13 +58,24 @@ function fmtDuration(sec) {
   const h = Math.floor(sec / 3600);
   const m = Math.floor((sec % 3600) / 60);
   const s = sec % 60;
-  if (h) return `${h} س ${m} د`;
-  if (m) return `${m} د ${s} ث`;
-  return `${s} ث`;
+  if (h) return L(`${h} س ${m} د`, `${h}h ${m}m`);
+  if (m) return L(`${m} د ${s} ث`, `${m}m ${s}s`);
+  return L(`${s} ث`, `${s}s`);
 }
 
+function filesText(n) {
+  return L(`${n} ملف`, `${n} ${n === 1 ? 'file' : 'files'}`);
+}
+
+function peopleText(n) {
+  return L(`${n} شخص`, `${n} ${n === 1 ? 'peer' : 'peers'}`);
+}
+
+const HASH_HINT = L('لو سيبتها فاضية، سهم هيحسب بصمة SHA-256 وتقارنها انت بعينك.',
+  'Leave it empty and Sahm computes the SHA-256 for you to compare by eye.');
+
 function limitLabel(bytes) {
-  return bytes ? `${fmtBytes(bytes)}/s` : 'من غير حد';
+  return bytes ? `${fmtBytes(bytes)}/s` : L('من غير حد', 'No limit');
 }
 
 function category(name) {
@@ -178,9 +192,9 @@ function render(v) {
   quality.textContent = v.video?.label || '';
   const chip = el.querySelector('.chip');
   chip.className = `chip ${merging ? 'merging' : v.status}`;
-  chip.textContent = merging ? (v.video.mp3 ? 'بيحوّل لـ MP3' : 'بيجمّع الصوت والصورة')
-    : v.video && v.status === 'connecting' ? 'بيقرا الصفحة'
-      : v.torrent && v.status === 'connecting' ? 'بيدوّر على ناس'
+  chip.textContent = merging ? (v.video.mp3 ? L('بيحوّل لـ MP3', 'Converting to MP3') : L('بيجمّع الصوت والصورة', 'Merging audio and video'))
+    : v.video && v.status === 'connecting' ? L('بيقرا الصفحة', 'Reading the page')
+      : v.torrent && v.status === 'connecting' ? L('بيدوّر على ناس', 'Finding peers')
         : STATUS_TEXT[v.status] || v.status;
 
   renderBar(el.querySelector('.bar'), v);
@@ -195,29 +209,29 @@ function render(v) {
     : seeding ? `↑ ${fmtBytes(v.torrent.uploadSpeed)}/s` : '';
   const eta = v.status === 'downloading' && !merging && v.size && v.speed > 0
     ? fmtDuration(Math.max(0, v.size - v.downloaded) / v.speed) : '';
-  el.querySelector('.eta').textContent = eta ? `باقي ${eta}` : '';
+  el.querySelector('.eta').textContent = eta ? L(`باقي ${eta}`, `${eta} left`) : '';
   const activeConns = v.segments.filter((s) => s.active && s.pos <= s.end).length;
   const stream = v.video && v.video.streams.length > 1 && !v.video.viaYtdlp
-    ? ` · ${v.video.stage === 0 ? 'الصورة' : 'الصوت'}` : '';
-  el.querySelector('.conns').textContent = seeding ? `بيرفع للناس · رفعت ${fmtBytes(v.torrent.uploaded)}`
+    ? ` · ${v.video.stage === 0 ? L('الصورة', 'video') : L('الصوت', 'audio')}` : '';
+  el.querySelector('.conns').textContent = seeding ? L(`بيرفع للناس · رفعت ${fmtBytes(v.torrent.uploaded)}`, `Sharing · uploaded ${fmtBytes(v.torrent.uploaded)}`)
     : v.status !== 'downloading' || merging ? ''
-    : v.torrent ? `${v.torrent.peers} شخص` + (v.torrent.files > 1 ? ` · ${v.torrent.selected} من ${v.torrent.files} ملف` : '')
-    : v.video?.viaYtdlp ? 'بيحمّل عن طريق yt-dlp'
-      : (v.resumable ? `${activeConns} اتصال` : 'اتصال واحد (السيرفر مش بيدعم التقسيم)') + stream;
+    : v.torrent ? peopleText(v.torrent.peers) + (v.torrent.files > 1 ? L(` · ${v.torrent.selected} من ${v.torrent.files} ملف`, ` · ${v.torrent.selected} of ${v.torrent.files} files`) : '')
+    : v.video?.viaYtdlp ? L('بيحمّل عن طريق yt-dlp', 'Downloading through yt-dlp')
+      : (v.resumable ? L(`${activeConns} اتصال`, `${activeConns} ${activeConns === 1 ? 'connection' : 'connections'}`) : L('اتصال واحد (السيرفر مش بيدعم التقسيم)', 'One connection (the server can\'t split)')) + stream;
   el.querySelector('.limit').textContent = v.speedLimit && v.status !== 'completed'
-    ? `الحد ${limitLabel(v.speedLimit)}` : '';
+    ? L(`الحد ${limitLabel(v.speedLimit)}`, `Limit ${limitLabel(v.speedLimit)}`) : '';
   el.querySelector('.err').textContent = ['failed', 'waiting', 'completed'].includes(v.status) ? (v.error || '') : '';
 
   const toggle = el.querySelector('[data-act=toggle]');
   // A finished torrent that is still sharing can be stopped from here.
   toggle.hidden = v.status === 'completed' && !seeding;
   toggle.innerHTML = live ? ICON.pause : v.status === 'failed' ? ICON.retry : ICON.play;
-  toggle.title = live ? 'إيقاف مؤقت' : v.status === 'failed' ? 'حاول تاني'
-    : v.status === 'queued' ? 'ابدأ دلوقتي من غير ما يستنى' : 'كمّل';
+  toggle.title = live ? L('إيقاف مؤقت', 'Pause') : v.status === 'failed' ? L('حاول تاني', 'Retry')
+    : v.status === 'queued' ? L('ابدأ دلوقتي من غير ما يستنى', 'Start now, skip the queue') : L('كمّل', 'Resume');
   toggle.setAttribute('aria-label', toggle.title);
   if (seeding) {
     toggle.innerHTML = ICON.pause;
-    toggle.title = 'وقّف الرفع';
+    toggle.title = L('وقّف الرفع', 'Stop sharing');
     toggle.setAttribute('aria-label', toggle.title);
   }
   el.querySelector('[data-act=open]').hidden = v.status !== 'completed';
@@ -287,7 +301,7 @@ function drawSpeed() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, w, h);
   const peak = Math.max(...speedHistory);
-  $('#speed-peak').textContent = peak > 0 ? `أعلى سرعة ${fmtBytes(peak)}/s` : '';
+  $('#speed-peak').textContent = peak > 0 ? L(`أعلى سرعة ${fmtBytes(peak)}/s`, `Peak ${fmtBytes(peak)}/s`) : '';
   const top = Math.max(peak * 1.2, 64 * 1024);
   const step = w / (SPEED_POINTS - 1);
   const y = (v) => h - 4 - (v / top) * (h - 14);
@@ -326,13 +340,14 @@ function showStats(t) {
   $('#st-month').textContent = fmtBytes(t.month);
   $('#st-all').textContent = fmtBytes(t.all);
   const max = Math.max(...t.week, 1);
-  const days = ['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'];
+  const days = L(['الأحد', 'الاتنين', 'التلات', 'الأربع', 'الخميس', 'الجمعة', 'السبت'],
+    ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']);
   const box = $('#st-week');
   box.replaceChildren(...t.week.map((b, i) => {
     const bar = document.createElement('i');
     bar.style.height = `${Math.max(8, (b / max) * 100)}%`;
     const day = new Date(Date.now() - (t.week.length - 1 - i) * 86400000);
-    bar.title = `${i === t.week.length - 1 ? 'النهارده' : days[day.getDay()]}: ${fmtBytes(b)}`;
+    bar.title = `${i === t.week.length - 1 ? L('النهارده', 'Today') : days[day.getDay()]}: ${fmtBytes(b)}`;
     if (i === t.week.length - 1) bar.className = 'today';
     return bar;
   }));
@@ -353,8 +368,9 @@ function refreshSummary() {
   currentSpeed = speed;
   const anyVisible = [...rows.values()].some((r) => !r.hidden);
   $('#empty').classList.toggle('show', !anyVisible);
-  $('#empty p').textContent = query ? 'مفيش حاجة بالاسم ده' : 'مفيش تحميلات هنا';
-  $('#empty small').textContent = query ? 'جرّب كلمة تانية، أو امسح البحث بـ Esc' : 'الصق رابط فوق، أو اضغط Ctrl+V في أي حتة';
+  $('#empty p').textContent = query ? L('مفيش حاجة بالاسم ده', 'Nothing by that name') : L('مفيش تحميلات هنا', 'No downloads here');
+  $('#empty small').textContent = query ? L('جرّب كلمة تانية، أو امسح البحث بـ Esc', 'Try another word, or clear the search with Esc')
+    : L('الصق رابط فوق، أو اضغط Ctrl+V في أي حتة', 'Paste a link above, or press Ctrl+V anywhere');
 }
 
 function upsert(v) {
@@ -363,9 +379,9 @@ function upsert(v) {
   render(v);
   refreshSummary();
   if (prev && prev.status !== 'completed' && v.status === 'completed') {
-    toast(`خلص: ${v.fileName}`, 'ok');
+    toast(L(`خلص: ${v.fileName}`, `Done: ${v.fileName}`), 'ok');
   } else if (prev && prev.status !== 'failed' && v.status === 'failed') {
-    toast(`فشل: ${v.fileName || v.video?.title || v.url}\n${v.error || ''}`, 'error');
+    toast(`${L('فشل', 'Failed')}: ${v.fileName || v.video?.title || v.url}\n${v.error || ''}`, 'error');
   }
 }
 
@@ -410,7 +426,7 @@ $('#quick-add').addEventListener('submit', async (e) => {
   }
   const urls = extractUrls(input.value);
   if (!urls.length) {
-    toast('الصق رابط يبدأ بـ http أو https', 'error');
+    toast(L('الصق رابط يبدأ بـ http أو https', 'Paste a link starting with http or https'), 'error');
     return;
   }
   if (urls.length === 1 && isVideoPage(urls[0])) {
@@ -445,7 +461,7 @@ $('#add-dialog form').addEventListener('submit', async (e) => {
   e.preventDefault();
   const urls = extractUrls($('#add-urls').value);
   if (!urls.length) {
-    toast('مفيش روابط صحيحة', 'error');
+    toast(L('مفيش روابط صحيحة', 'No valid links'), 'error');
     return;
   }
   await addUrls(urls, $('#add-dir').value.trim(), Number($('#add-conns').value));
@@ -509,7 +525,7 @@ async function fetchTorrent() {
 
 function renderTorrentFiles(info) {
   $('#torrent-name').textContent = info.name;
-  $('#torrent-size').textContent = `${fmtBytes(info.size)} · ${info.files.length} ملف`;
+  $('#torrent-size').textContent = `${fmtBytes(info.size)} · ${filesText(info.files.length)}`;
   const box = $('#torrent-files');
   box.replaceChildren();
   for (const f of info.files) {
@@ -543,10 +559,11 @@ function pickedTorrentFiles() {
 function updateTorrentCount() {
   const picked = pickedTorrentFiles();
   const size = picked.reduce((n, cb) => n + Number(cb.dataset.size), 0);
-  $('#torrent-count').textContent = `اخترت ${picked.length} من ${torrentInfo?.files.length || 0} · ${fmtBytes(size)}`;
+  const of = torrentInfo?.files.length || 0;
+  $('#torrent-count').textContent = L(`اخترت ${picked.length} من ${of} · ${fmtBytes(size)}`, `${picked.length} of ${of} picked · ${fmtBytes(size)}`);
   $('#torrent-go').disabled = !torrentInfo || picked.length === 0;
   $('#torrent-go').textContent = torrentInfo && picked.length < torrentInfo.files.length
-    ? `حمّل ${picked.length} ملف` : 'حمّل';
+    ? L(`حمّل ${picked.length} ملف`, `Download ${filesText(picked.length)}`) : L('حمّل', 'Download');
 }
 
 $('#torrent-files').addEventListener('change', updateTorrentCount);
@@ -580,7 +597,7 @@ $('#torrent-dialog form').addEventListener('submit', async (e) => {
     });
     upsert(view);
     $('#torrent-dialog').close();
-    toast(`بدأ تحميل ${torrentInfo.name}`, 'ok');
+    toast(L(`بدأ تحميل ${torrentInfo.name}`, `Started ${torrentInfo.name}`), 'ok');
   } catch {
     $('#torrent-go').disabled = false;
   }
@@ -592,8 +609,8 @@ let extInfo = { seen: false, folder: null };
 
 function renderExtension() {
   $('#ext-card').hidden = extInfo.seen;
-  $('#ext-status').textContent = extInfo.seen ? 'متوصّلة ✓' : 'لسه ما اتركبتش';
-  $('#ext-path').textContent = extInfo.folder || 'مش لاقي الفولدر، سطّب سهم تاني';
+  $('#ext-status').textContent = extInfo.seen ? L('متوصّلة ✓', 'Connected ✓') : L('لسه ما اتركبتش', 'Not installed yet');
+  $('#ext-path').textContent = extInfo.folder || L('مش لاقي الفولدر، سطّب سهم تاني', 'Folder not found, reinstall Sahm');
   show('ext-wait', !extInfo.seen);
   show('ext-ok', extInfo.seen);
 }
@@ -614,16 +631,16 @@ $('#ext-copy').addEventListener('click', async () => {
   if (!extInfo.folder) return;
   try {
     await navigator.clipboard.writeText(extInfo.folder);
-    toast('اتنسخ، الصقه في Load unpacked', 'ok');
+    toast(L('اتنسخ، الصقه في Load unpacked', 'Copied, paste it in Load unpacked'), 'ok');
   } catch {
-    toast('ما اتنسخش، علّم المكان وانسخه بإيدك', 'error');
+    toast(L('ما اتنسخش، علّم المكان وانسخه بإيدك', 'Could not copy, select the path and copy it by hand'), 'error');
   }
 });
 
 // ---------- quick speed limit (side pane) ----------
 
 function renderQuickLimit() {
-  fillSelect($('#quick-limit'), LIMIT_CHOICES, (b) => (b ? `${fmtBytes(b)}/s` : 'من غير حد'), settings.globalLimit);
+  fillSelect($('#quick-limit'), LIMIT_CHOICES, (b) => (b ? `${fmtBytes(b)}/s` : L('من غير حد', 'No limit')), settings.globalLimit);
   $('#quick-limit-row').classList.toggle('on', settings.globalLimit > 0);
 }
 
@@ -631,7 +648,7 @@ $('#quick-limit').addEventListener('change', async () => {
   const limit = Number($('#quick-limit').value);
   try {
     settings = await call('save_settings', { settings: { ...settings, globalLimit: limit } });
-    toast(limit ? `أقصى سرعة دلوقتي ${fmtBytes(limit)}/s` : 'شلت حد السرعة', 'ok');
+    toast(limit ? L(`أقصى سرعة دلوقتي ${fmtBytes(limit)}/s`, `Top speed is now ${fmtBytes(limit)}/s`) : L('شلت حد السرعة', 'Speed limit removed'), 'ok');
   } catch { /* toast shown */ }
   renderQuickLimit();
 });
@@ -647,11 +664,11 @@ async function openRefreshDialog(id) {
   $('#refresh-name').textContent = v.fileName || v.url;
   const old = document.createElement('bdi');
   old.textContent = v.url;
-  $('#refresh-old').replaceChildren('الرابط القديم: ', old);
+  $('#refresh-old').replaceChildren(L('الرابط القديم: ', 'Old link: '), old);
   $('#refresh-old').title = v.url;
   show('refresh-error', false);
   $('#refresh-go').disabled = false;
-  $('#refresh-go').textContent = 'كمّل بالرابط الجديد';
+  $('#refresh-go').textContent = L('كمّل بالرابط الجديد', 'Continue with the new link');
   const copied = await invoke('clipboard_link').catch(() => null);
   $('#refresh-url').value = copied && copied !== v.url ? copied : '';
   $('#refresh-dialog').showModal();
@@ -670,9 +687,9 @@ function refreshCaptured({ ok, view, error }) {
   if (ok) {
     upsert(view);
     $('#refresh-dialog').close();
-    toast('سهم مسك الرابط الجديد من المتصفح وكمّل التحميل', 'ok');
+    toast(L('سهم مسك الرابط الجديد من المتصفح وكمّل التحميل', 'Sahm caught the new link from the browser and resumed'), 'ok');
   } else {
-    $('#refresh-error').textContent = `${error}\nالمتصفح هيحمّل الرابط ده عادي. جرّب رابط تاني.`;
+    $('#refresh-error').textContent = `${error}\n${L('المتصفح هيحمّل الرابط ده عادي. جرّب رابط تاني.', 'The browser will download that link itself. Try another link.')}`;
     show('refresh-error', true);
   }
 }
@@ -684,22 +701,25 @@ $('#refresh-dialog form').addEventListener('submit', async (e) => {
   const url = $('#refresh-url').value.trim();
   if (!url) return $('#refresh-url').focus();
   $('#refresh-go').disabled = true;
-  $('#refresh-go').textContent = 'بيتأكد من الرابط…';
+  $('#refresh-go').textContent = L('بيتأكد من الرابط…', 'Checking the link…');
   try {
     upsert(await invoke('refresh_url', { id: refreshId, url }));
     $('#refresh-dialog').close();
-    toast('تمام، كمّل بالرابط الجديد', 'ok');
+    toast(L('تمام، كمّل بالرابط الجديد', 'Done, resumed with the new link'), 'ok');
   } catch (err) {
     $('#refresh-error').textContent = String(err);
     show('refresh-error', true);
     $('#refresh-go').disabled = false;
-    $('#refresh-go').textContent = 'كمّل بالرابط الجديد';
+    $('#refresh-go').textContent = L('كمّل بالرابط الجديد', 'Continue with the new link');
   }
 });
 
 // ---------- files from a page ----------
 
-const KIND_TEXT = { Videos: 'فيديو', Music: 'صوت', Pictures: 'صور', Programs: 'برامج', Compressed: 'مضغوط', Documents: 'مستندات' };
+const KIND_TEXT = L(
+  { Videos: 'فيديو', Music: 'صوت', Pictures: 'صور', Programs: 'برامج', Compressed: 'مضغوط', Documents: 'مستندات' },
+  { Videos: 'Video', Music: 'Audio', Pictures: 'Pictures', Programs: 'Programs', Compressed: 'Archives', Documents: 'Documents' },
+);
 const SMALL_PICTURE = 30 * 1024;
 let grabFiles = [];
 let grabKind = 'all';
@@ -714,7 +734,7 @@ async function openGrabDialog(url = '', fromBrowser = false) {
   grabHeaders = null;
   ['grab-loading', 'grab-error', 'grab-result'].forEach((id) => show(id, false));
   $('#grab-go').disabled = true;
-  $('#grab-go').textContent = 'حمّل';
+  $('#grab-go').textContent = L('حمّل', 'Download');
   $('#grab-dir').value = settings.downloadDir;
   if (!url && !fromBrowser) url = (await invoke('clipboard_link').catch(() => null)) || '';
   $('#grab-url').value = url;
@@ -729,11 +749,12 @@ function showGrabPage(page, fromBrowser) {
   grabKind = 'all';
   $('#grab-filter').value = '';
   $('#grab-title').textContent = page.title;
-  $('#grab-found').textContent = page.files.length ? `· لقيت ${page.files.length} ملف` : '';
+  $('#grab-found').textContent = page.files.length ? L(`· لقيت ${page.files.length} ملف`, `· found ${filesText(page.files.length)}`) : '';
   if (!page.files.length) {
     $('#grab-error-text').textContent = fromBrowser
-      ? 'ملقتش ملفات في الصفحة دي.'
-      : 'ملقتش ملفات في الصفحة دي. لو الصفحة محتاجة تسجيل دخول أو بتجيب ملفاتها بعد ما تفتح، افتحها في المتصفح ودوس كليك يمين ← "هات كل الملفات اللي في الصفحة دي بسهم".';
+      ? L('ملقتش ملفات في الصفحة دي.', 'No files found on this page.')
+      : L('ملقتش ملفات في الصفحة دي. لو الصفحة محتاجة تسجيل دخول أو بتجيب ملفاتها بعد ما تفتح، افتحها في المتصفح ودوس كليك يمين ← "هات كل الملفات اللي في الصفحة دي بسهم".',
+        'No files found on this page. If it needs a sign-in or loads its files after opening, open it in the browser and right-click → "Get every file on this page with Sahm".');
     show('grab-error', true);
   } else {
     renderGrab();
@@ -747,7 +768,7 @@ async function fetchGrab() {
   const run = ++grabRun;
   grabHeaders = null;
   ['grab-error', 'grab-result'].forEach((id) => show(id, false));
-  $('#grab-loading p').textContent = 'بيقرا الصفحة ويشوف حجم كل ملف…';
+  $('#grab-loading p').textContent = L('بيقرا الصفحة ويشوف حجم كل ملف…', 'Reading the page and checking each file\'s size…');
   show('grab-loading', true);
   $('#grab-go').disabled = true;
   try {
@@ -775,7 +796,7 @@ function renderGrab() {
   // Type chips with counts.
   const counts = {};
   for (const f of grabFiles) counts[f.kind] = (counts[f.kind] || 0) + 1;
-  const chips = [['all', 'الكل', grabFiles.length], ...Object.keys(KIND_TEXT).filter((k) => counts[k]).map((k) => [k, KIND_TEXT[k], counts[k]])];
+  const chips = [['all', L('الكل', 'All'), grabFiles.length], ...Object.keys(KIND_TEXT).filter((k) => counts[k]).map((k) => [k, KIND_TEXT[k], counts[k]])];
   $('#grab-kinds').replaceChildren(...chips.map(([k, label, n]) => {
     const b = document.createElement('button');
     b.type = 'button';
@@ -805,14 +826,14 @@ function renderGrab() {
     k.textContent = KIND_TEXT[f.kind] || '';
     const d = document.createElement('span');
     d.className = 'd';
-    d.textContent = f.size != null ? fmtBytes(f.size) : '؟';
+    d.textContent = f.size != null ? fmtBytes(f.size) : '?';
     label.append(cb, t, k, d);
     return label;
   }));
   if (!shown.length) {
     const empty = document.createElement('div');
     empty.className = 'td-empty';
-    empty.textContent = 'مفيش ملفات بالفلتر ده';
+    empty.textContent = L('مفيش ملفات بالفلتر ده', 'No files match this filter');
     list.append(empty);
   }
   updateGrabCount();
@@ -821,9 +842,10 @@ function renderGrab() {
 function updateGrabCount() {
   const picked = grabFiles.filter((f) => grabPicked.has(f.url));
   const size = picked.reduce((n, f) => n + (f.size || 0), 0);
-  $('#grab-count').textContent = picked.length ? `اخترت ${picked.length} · ${fmtBytes(size)}` : 'اختار الملفات اللي عايزها';
+  $('#grab-count').textContent = picked.length ? L(`اخترت ${picked.length} · ${fmtBytes(size)}`, `${picked.length} picked · ${fmtBytes(size)}`)
+    : L('اختار الملفات اللي عايزها', 'Pick the files you want');
   $('#grab-go').disabled = picked.length === 0;
-  $('#grab-go').textContent = picked.length ? `حمّل ${picked.length} ملف` : 'حمّل';
+  $('#grab-go').textContent = picked.length ? L(`حمّل ${picked.length} ملف`, `Download ${filesText(picked.length)}`) : L('حمّل', 'Download');
 }
 
 $('#open-grab').addEventListener('click', () => openGrabDialog());
@@ -863,7 +885,7 @@ $('#grab-dialog form').addEventListener('submit', async (e) => {
   const headers = grabHeaders;
   const added = await addUrls(urls, $('#grab-dir').value.trim(), null, (u) => headers?.get(u) || null);
   $('#grab-dialog').close();
-  if (added) toast(`اتضاف ${added} ملف للتحميل`, 'ok');
+  if (added) toast(L(`اتضاف ${added} ملف للتحميل`, `Added ${filesText(added)}`), 'ok');
 });
 
 // ---------- torrent details ----------
@@ -938,16 +960,16 @@ function renderTorrentDetails(d) {
   const bar = $('#td-bar');
   bar.style.width = `${pct}%`;
   bar.className = v.status === 'completed' ? 'done' : v.status === 'failed' ? 'failed' : '';
-  const state = v.torrent.seeding ? 'خلص وبيرفع'
-    : v.status === 'connecting' ? 'بيدوّر على ناس' : STATUS_TEXT[v.status] || v.status;
+  const state = v.torrent.seeding ? L('خلص وبيرفع', 'Done, sharing')
+    : v.status === 'connecting' ? L('بيدوّر على ناس', 'Finding peers') : STATUS_TEXT[v.status] || v.status;
   $('#td-status').textContent = v.status === 'completed' ? state : `${state} · \u2066${pct.toFixed(1)}%\u2069`;
   $('#td-done').textContent = `${fmtBytes(v.downloaded)} / ${fmtBytes(v.size)}`;
   $('#td-down').textContent = `${fmtBytes(v.speed)}/s`;
   $('#td-up').textContent = `${fmtBytes(v.torrent.uploadSpeed)}/s`;
   $('#td-uploaded').textContent = fmtBytes(v.torrent.uploaded);
   $('#td-eta').textContent = v.status === 'downloading' && v.torrent.eta ? fmtDuration(v.torrent.eta) : '—';
-  $('#td-peers').textContent = `${v.torrent.peers} شخص`;
-  $('#td-added').textContent = v.createdAt ? new Date(v.createdAt).toLocaleString('ar-EG-u-nu-latn', { dateStyle: 'medium', timeStyle: 'short' }) : '—';
+  $('#td-peers').textContent = peopleText(v.torrent.peers);
+  $('#td-added').textContent = v.createdAt ? new Date(v.createdAt).toLocaleString(L('ar-EG-u-nu-latn', 'en-GB'), { dateStyle: 'medium', timeStyle: 'short' }) : '—';
   $('#td-dir').textContent = v.dir;
   $('#td-dir').title = v.dir;
   $('#td-hash').textContent = d.infoHash;
@@ -956,7 +978,7 @@ function renderTorrentDetails(d) {
   $('#td-files-n').textContent = `(${d.files.length})`;
   const files = $('#td-files');
   const keepScroll = files.scrollTop;
-  const frag = [tdHeader('', 'الملف', 'الحجم', 'اتحمّل', '')];
+  const frag = [tdHeader('', L('الملف', 'File'), L('الحجم', 'Size'), L('اتحمّل', 'Done'), '')];
   for (const f of d.files) {
     const chosen = tdChosen ? tdChosen.has(f.index) : f.selected;
     const row = document.createElement('label');
@@ -977,9 +999,9 @@ function renderTorrentDetails(d) {
     pb.append(fill);
     prog.append(pb, tdCell('', `${p >= 100 ? 100 : p.toFixed(1)}%`));
     const done = f.done >= f.size;
-    const state = done ? tdCell('st ok', 'خلص')
-      : !f.selected ? tdCell('st off', 'مش هيتحمّل')
-        : tdCell('st', v.status === 'downloading' ? 'بينزل' : 'لسه');
+    const state = done ? tdCell('st ok', L('خلص', 'Done'))
+      : !f.selected ? tdCell('st off', L('مش هيتحمّل', 'Skipped'))
+        : tdCell('st', v.status === 'downloading' ? L('بينزل', 'Downloading') : L('لسه', 'Pending'));
     const name = tdCell('t', f.path);
     name.title = f.path;
     row.append(cb, name, tdCell('n', fmtBytes(f.size)), prog, state);
@@ -998,10 +1020,10 @@ function renderTorrentDetails(d) {
     const empty = document.createElement('div');
     empty.className = 'td-empty';
     empty.textContent = v.status === 'paused' || v.status === 'queued' || (v.status === 'completed' && !v.torrent.seeding)
-      ? 'التورنت مش شغال دلوقتي، فمفيش حد متوصّل' : 'بيدوّر على ناس…';
+      ? L('التورنت مش شغال دلوقتي، فمفيش حد متوصّل', 'The torrent isn\'t running, so no one is connected') : L('بيدوّر على ناس…', 'Finding peers…');
     peers.replaceChildren(empty);
   } else {
-    const list = [tdHeader('العنوان', 'البرنامج', 'خدت منه', 'إديته', 'السرعة')];
+    const list = [tdHeader(L('العنوان', 'Address'), L('البرنامج', 'Client'), L('خدت منه', 'Down'), L('إديته', 'Up'), L('السرعة', 'Speed'))];
     const next = new Map();
     for (const p of d.peers) {
       const before = tdLastPeers.get(p.addr);
@@ -1031,7 +1053,7 @@ $('#td-files').addEventListener('change', (e) => {
   e.target.closest('.td-row').classList.toggle('off', !e.target.checked);
   $('#td-save').hidden = false;
   $('#td-save').disabled = tdChosen.size === 0;
-  $('#td-save').textContent = tdChosen.size ? `احفظ الاختيار (${tdChosen.size} ملف)` : 'اختار ملف واحد على الأقل';
+  $('#td-save').textContent = tdChosen.size ? L(`احفظ الاختيار (${tdChosen.size} ملف)`, `Save selection (${filesText(tdChosen.size)})`) : L('اختار ملف واحد على الأقل', 'Pick at least one file');
 });
 
 $('#td-save').addEventListener('click', async () => {
@@ -1042,7 +1064,7 @@ $('#td-save').addEventListener('click', async () => {
     tdChosen = null;
     $('#td-save').hidden = true;
     renderTorrentDetails(d);
-    toast('اتغيّر اختيار الملفات', 'ok');
+    toast(L('اتغيّر اختيار الملفات', 'File selection changed'), 'ok');
   } catch {
     $('#td-save').disabled = false;
   }
@@ -1059,10 +1081,10 @@ function show(id, on) {
 }
 
 function toolsText(t) {
-  if (!t.ytdlp) return 'مش متسطّبة';
+  if (!t.ytdlp) return L('مش متسطّبة', 'Not installed');
   const parts = [`yt-dlp ${t.ytdlpVersion || ''}`.trim()];
-  parts.push(t.ffmpeg ? 'ffmpeg ✓' : 'من غير ffmpeg');
-  if (!t.jsRuntime) parts.push('من غير deno (يوتيوب ممكن يقل)');
+  parts.push(t.ffmpeg ? 'ffmpeg ✓' : L('من غير ffmpeg', 'no ffmpeg'));
+  if (!t.jsRuntime) parts.push(L('من غير deno (يوتيوب ممكن يقل)', 'no deno (YouTube may offer less)'));
   return parts.join(' · ');
 }
 
@@ -1076,7 +1098,7 @@ function ytdlpIsOld(t) {
 
 async function refreshTools() {
   tools = await invoke('video_tools');
-  $('#tools-status').textContent = toolsText(tools) + (ytdlpIsOld(tools) ? ' · قديمة، حدّثها' : '');
+  $('#tools-status').textContent = toolsText(tools) + (ytdlpIsOld(tools) ? L(' · قديمة، حدّثها', ' · old, update it') : '');
   return tools;
 }
 
@@ -1091,7 +1113,7 @@ function openVideoDialog(url = '', from = null) {
   $('#video-dir').value = settings.downloadDir;
   ['video-tools', 'video-loading', 'video-error', 'video-meta', 'video-stale'].forEach((id) => show(id, false));
   $('#video-go').disabled = true;
-  $('#video-go').textContent = 'حمّل';
+  $('#video-go').textContent = L('حمّل', 'Download');
   if (!$('#video-dialog').open) $('#video-dialog').showModal();
   if (url) fetchVideo();
   else $('#video-url').focus();
@@ -1100,7 +1122,7 @@ function openVideoDialog(url = '', from = null) {
 async function fetchVideo() {
   const url = extractUrls($('#video-url').value)[0];
   if (!url) {
-    toast('الصق رابط صفحة الفيديو', 'error');
+    toast(L('الصق رابط صفحة الفيديو', 'Paste the video page link'), 'error');
     return;
   }
   ['video-tools', 'video-error', 'video-meta'].forEach((id) => show(id, false));
@@ -1136,17 +1158,17 @@ function renderVideo(info) {
   $('#video-title').textContent = info.title;
   const list = info.entries || null;
   $('#video-sub').textContent = [info.uploader, info.site,
-    list ? `قايمة فيها ${list.length} فيديو` : info.duration ? fmtDuration(info.duration) : '']
+    list ? L(`قايمة فيها ${list.length} فيديو`, `Playlist of ${list.length} ${list.length === 1 ? 'video' : 'videos'}`) : info.duration ? fmtDuration(info.duration) : '']
     .filter(Boolean).join(' · ');
   show('video-list-hint', !list && !!playlistLink(info.url));
   const subs = info.subtitles || [];
-  $('#video-subs').replaceChildren(new Option('من غير ترجمة', ''), ...subs.map((s) => new Option(s.name, s.lang)));
-  // Arabic by default when the video has it.
-  $('#video-subs').value = subs.find((s) => s.lang.startsWith('ar') && !list)?.lang || '';
+  $('#video-subs').replaceChildren(new Option(L('من غير ترجمة', 'No subtitles'), ''), ...subs.map((s) => new Option(s.name, s.lang)));
+  // The app's language by default when the video has it.
+  $('#video-subs').value = subs.find((s) => s.lang.startsWith(LANG) && !list)?.lang || '';
   syncSubsRow();
   show('playlist', !!list);
   if (list) renderPlaylist(list);
-  else $('#video-go').textContent = 'حمّل';
+  else $('#video-go').textContent = L('حمّل', 'Download');
   $('#video-options').replaceChildren(...info.options.map((o, i) => {
     const label = document.createElement('label');
     const input = document.createElement('input');
@@ -1216,8 +1238,8 @@ function pickedEntries() {
 function updatePlaylistCount() {
   const total = videoInfo?.entries?.length || 0;
   const n = pickedEntries().length;
-  $('#playlist-count').textContent = `اخترت ${n} من ${total}`;
-  $('#video-go').textContent = n ? `حمّل ${n} فيديو` : 'حمّل';
+  $('#playlist-count').textContent = L(`اخترت ${n} من ${total}`, `${n} of ${total} picked`);
+  $('#video-go').textContent = n ? L(`حمّل ${n} فيديو`, `Download ${n} ${n === 1 ? 'video' : 'videos'}`) : L('حمّل', 'Download');
   $('#video-go').disabled = n === 0;
 }
 
@@ -1282,7 +1304,7 @@ $('#video-dialog form').addEventListener('submit', async (e) => {
       });
       views.forEach(upsert);
       $('#video-dialog').close();
-      toast(`اتضاف ${views.length} فيديو، وهيتحمّلوا بالترتيب`, 'ok');
+      toast(L(`اتضاف ${views.length} فيديو، وهيتحمّلوا بالترتيب`, `Added ${views.length} videos; they download in order`), 'ok');
     } catch { /* toast shown */ }
     return;
   }
@@ -1314,8 +1336,8 @@ document.querySelectorAll('[data-install-tools]').forEach((btn) => {
       tools = await call('install_video_tools');
       $('#tools-status').textContent = toolsText(tools);
       show('video-stale', false);
-      document.querySelectorAll('[data-tools-progress]').forEach((el) => { el.textContent = 'خلاص ✓'; });
-      toast('أدوات الفيديو جاهزة', 'ok');
+      document.querySelectorAll('[data-tools-progress]').forEach((el) => { el.textContent = L('خلاص ✓', 'Done ✓'); });
+      toast(L('أدوات الفيديو جاهزة', 'Video tools are ready'), 'ok');
       if ($('#video-dialog').open && $('#video-url').value.trim()) fetchVideo();
     } catch {
       document.querySelectorAll('[data-tools-progress]').forEach((el) => { el.textContent = ''; });
@@ -1341,6 +1363,7 @@ $('#open-settings').addEventListener('click', () => {
   $('#set-seed').checked = settings.torrentSeed;
   fillSelect($('#set-upload'), LIMIT_CHOICES, limitLabel, settings.torrentUploadLimit);
   $('#update-status').textContent = '';
+  $('#set-lang').value = settings.language === 'en' ? 'en' : 'ar';
   $('#set-schedule').checked = settings.scheduleOn;
   $('#set-sched-start').value = settings.scheduleStart;
   $('#set-sched-end').value = settings.scheduleEnd;
@@ -1368,12 +1391,14 @@ $('#settings-dialog form').addEventListener('submit', async (e) => {
         scheduleOn: $('#set-schedule').checked,
         scheduleStart: $('#set-sched-start').value || '02:00',
         scheduleEnd: $('#set-sched-end').value,
+        language: $('#set-lang').value,
       },
     });
+    if (settings.language !== LANG) return adoptLanguage(settings.language);
     renderScheduleNote();
     renderQuickLimit();
     $('#settings-dialog').close();
-    toast('اتحفظت الإعدادات', 'ok');
+    toast(L('اتحفظت الإعدادات', 'Settings saved'), 'ok');
   } catch { /* toast shown */ }
 });
 
@@ -1388,10 +1413,22 @@ function renderScheduleNote() {
   const note = $('#schedule-note');
   note.hidden = !settings.scheduleOn;
   note.textContent = settings.scheduleEnd
-    ? `مجدول من ${settings.scheduleStart} لـ ${settings.scheduleEnd}`
-    : `مجدول من ${settings.scheduleStart}`;
-  note.title = 'التحميلات اللي في الطابور بتبدأ في الوقت ده بس (من الإعدادات)';
+    ? L(`مجدول من ${settings.scheduleStart} لـ ${settings.scheduleEnd}`, `Scheduled ${settings.scheduleStart} to ${settings.scheduleEnd}`)
+    : L(`مجدول من ${settings.scheduleStart}`, `Scheduled from ${settings.scheduleStart}`);
+  note.title = L('التحميلات اللي في الطابور بتبدأ في الوقت ده بس (من الإعدادات)', 'Queued downloads only start at this time (see Settings)');
 }
+
+// ---------- language ----------
+
+$('#lang-toggle').textContent = L('EN', 'ع');
+$('#lang-toggle').title = L('English', 'العربية');
+$('#lang-toggle').setAttribute('aria-label', $('#lang-toggle').title);
+$('#lang-toggle').addEventListener('click', async () => {
+  try {
+    settings = await call('save_settings', { settings: { ...settings, language: LANG === 'en' ? 'ar' : 'en' } });
+    adoptLanguage(settings.language);
+  } catch { /* toast shown */ }
+});
 
 // ---------- after everything is done ----------
 
@@ -1409,14 +1446,14 @@ document.querySelectorAll('[data-power]').forEach((btn) => {
     const action = btn.dataset.power;
     showPower(action);
     call('set_after_done', { action }).catch(() => {});
-    if (action !== 'nothing') toast(`تمام، ${POWER_TEXT[action]} لما كل التحميلات تخلص`, 'ok');
+    if (action !== 'nothing') toast(L(`تمام، ${POWER_TEXT[action]} لما كل التحميلات تخلص`, `OK, ${POWER_TEXT[action].toLowerCase()} when all downloads finish`), 'ok');
   });
 });
 
 let powerTimer = null;
 function startPowerCountdown({ action, seconds }) {
   showPower('nothing');
-  $('#power-title').textContent = `${POWER_TEXT[action] || ''} كمان`;
+  $('#power-title').textContent = L(`${POWER_TEXT[action] || ''} كمان`, `${POWER_TEXT[action] || ''} in`);
   let left = seconds;
   const tick = () => { $('#power-count').textContent = `${left}`; left--; };
   tick();
@@ -1432,7 +1469,7 @@ $('#power-dialog form').addEventListener('submit', async (e) => {
   clearInterval(powerTimer);
   await call('set_after_done', { action: 'nothing' }).catch(() => {});
   $('#power-dialog').close();
-  toast('اتلغى', 'ok');
+  toast(L('اتلغى', 'Cancelled'), 'ok');
 });
 $('#power-dialog').addEventListener('cancel', (e) => e.preventDefault());
 
@@ -1503,7 +1540,7 @@ async function openHashDialog(v) {
   hashRun++;
   $('#hash-name').textContent = v.fileName || v.video?.title || v.url;
   $('#hash-expected').value = '';
-  $('#hash-hint').textContent = 'لو سيبتها فاضية، سهم هيحسب بصمة SHA-256 وتقارنها انت بعينك.';
+  $('#hash-hint').textContent = HASH_HINT;
   $('#hash-working').hidden = true;
   $('#hash-result').hidden = true;
   $('#hash-go').disabled = false;
@@ -1512,7 +1549,7 @@ async function openHashDialog(v) {
   const copied = await invoke('clipboard_hash').catch(() => null);
   if (copied && !$('#hash-expected').value) {
     $('#hash-expected').value = copied;
-    $('#hash-hint').textContent = 'لقيت بصمة في الحافظة وحطيتها، دوس "اتأكد".';
+    $('#hash-hint').textContent = L('لقيت بصمة في الحافظة وحطيتها، دوس "اتأكد".', 'Found a hash on the clipboard and filled it in, click "Check".');
   }
 }
 
@@ -1532,12 +1569,12 @@ $('#hash-dialog form').addEventListener('submit', async (e) => {
     box.classList.remove('ok', 'bad');
     if (r.matched === true) {
       box.classList.add('ok');
-      $('#hash-verdict').textContent = '✓ الملف سليم، البصمة مطابقة';
+      $('#hash-verdict').textContent = L('✓ الملف سليم، البصمة مطابقة', '✓ The file is intact, the hash matches');
     } else if (r.matched === false) {
       box.classList.add('bad');
-      $('#hash-verdict').textContent = '✗ البصمة مختلفة: الملف بايظ أو اتغيّر، الأحسن تحمّله تاني';
+      $('#hash-verdict').textContent = L('✗ البصمة مختلفة: الملف بايظ أو اتغيّر، الأحسن تحمّله تاني', '✗ The hash differs: the file is damaged or changed, better download it again');
     } else {
-      $('#hash-verdict').textContent = 'دي بصمة الملف، قارنها باللي على الموقع';
+      $('#hash-verdict').textContent = L('دي بصمة الملف، قارنها باللي على الموقع', 'This is the file\'s hash, compare it with the one on the site');
     }
     $('#hash-algo').textContent = r.algo;
     $('#hash-value').textContent = r.hash;
@@ -1553,16 +1590,16 @@ $('#hash-dialog form').addEventListener('submit', async (e) => {
 });
 
 $('#hash-expected').addEventListener('input', () => {
-  $('#hash-hint').textContent = 'لو سيبتها فاضية، سهم هيحسب بصمة SHA-256 وتقارنها انت بعينك.';
+  $('#hash-hint').textContent = HASH_HINT;
   $('#hash-result').hidden = true;
 });
 
 $('#hash-copy').addEventListener('click', async () => {
   try {
     await navigator.clipboard.writeText($('#hash-value').textContent);
-    toast('اتنسخت البصمة', 'ok');
+    toast(L('اتنسخت البصمة', 'Hash copied'), 'ok');
   } catch {
-    toast('مقدرتش أنسخ، حدّد البصمة وانسخها بإيدك', 'error');
+    toast(L('مقدرتش أنسخ، حدّد البصمة وانسخها بإيدك', 'Could not copy, select the hash and copy it by hand'), 'error');
   }
 });
 
@@ -1630,10 +1667,11 @@ $('#check-update').addEventListener('click', async () => {
   const status = $('#update-status');
   const btn = $('#check-update');
   btn.disabled = true;
-  status.textContent = 'بيدوّر…';
+  status.textContent = L('بيدوّر…', 'Checking…');
   try {
     const info = await checkUpdate(false);
-    status.textContent = info ? `في نسخة جديدة: ${info.version}، دوس "حدّث دلوقتي" على اليمين` : 'انت على آخر نسخة';
+    status.textContent = info ? L(`في نسخة جديدة: ${info.version}، دوس "حدّث دلوقتي" على اليمين`, `New version ${info.version} is out, click "Update now" on the left`)
+      : L('انت على آخر نسخة', 'You have the latest version');
   } catch (err) {
     status.textContent = `${err}`;
   } finally {
@@ -1645,7 +1683,7 @@ $('#update-go').addEventListener('click', async () => {
   if (!pendingUpdate) return;
   const btn = $('#update-go');
   btn.disabled = true;
-  btn.textContent = 'بينزّل…';
+  btn.textContent = L('بينزّل…', 'Downloading…');
   $('#update-progress').hidden = false;
   $('#update-progress').textContent = '';
   try {
@@ -1653,7 +1691,7 @@ $('#update-go').addEventListener('click', async () => {
   } catch (err) {
     toast(`${err}`, 'error');
     btn.disabled = false;
-    btn.textContent = 'حدّث دلوقتي';
+    btn.textContent = L('حدّث دلوقتي', 'Update now');
     $('#update-progress').hidden = true;
   }
 });
@@ -1662,6 +1700,7 @@ $('#update-go').addEventListener('click', async () => {
 
 (async function init() {
   settings = await invoke('get_settings');
+  adoptLanguage(settings.language);
   renderScheduleNote();
   showPower(await invoke('get_after_done'));
   const list = await invoke('list_downloads');
@@ -1680,13 +1719,13 @@ $('#update-go').addEventListener('click', async () => {
     const waiting = $('#ext-dialog').open && !extInfo.seen;
     extInfo.seen = true;
     renderExtension();
-    if (waiting) toast('إضافة كروم اشتغلت ✓', 'ok');
+    if (waiting) toast(L('إضافة كروم اشتغلت ✓', 'Chrome extension connected ✓'), 'ok');
   });
   await listen('grab-started', ({ payload }) => {
     const run = ++grabRun;
     openGrabDialog(payload.url, true).then(() => {
       if (run !== grabRun) return;
-      $('#grab-loading p').textContent = 'سهم قرا الصفحة من المتصفح، وبيشوف حجم كل ملف…';
+      $('#grab-loading p').textContent = L('سهم قرا الصفحة من المتصفح، وبيشوف حجم كل ملف…', 'Sahm read the page from the browser and is checking each file\'s size…');
       show('grab-loading', true);
     });
   });
@@ -1704,7 +1743,7 @@ $('#update-go').addEventListener('click', async () => {
   await listen('tools-progress', ({ payload: p }) => {
     const pct = p.total ? ` ${Math.floor((p.done / p.total) * 100)}%` : ` ${fmtBytes(p.done)}`;
     document.querySelectorAll('[data-tools-progress]').forEach((el) => {
-      el.textContent = `بينزّل ${TOOL_NAMES[p.tool] || p.tool}…${pct}`;
+      el.textContent = L(`بينزّل ${TOOL_NAMES[p.tool] || p.tool}…${pct}`, `Downloading ${TOOL_NAMES[p.tool] || p.tool}…${pct}`);
     });
   });
   // "Stop watching" on the clipboard card changes a setting from outside.
@@ -1722,9 +1761,9 @@ $('#update-go').addEventListener('click', async () => {
   });
   await listen('update-progress', ({ payload: p }) => {
     $('#update-progress').textContent = p.total
-      ? `${Math.floor((p.done / p.total) * 100)}% · ${fmtBytes(p.done)} من ${fmtBytes(p.total)}`
+      ? `${Math.floor((p.done / p.total) * 100)}% · ${fmtBytes(p.done)} ${L('من', 'of')} ${fmtBytes(p.total)}`
       : fmtBytes(p.done);
-    if (p.total && p.done >= p.total) $('#update-go').textContent = 'بيسطّب…';
+    if (p.total && p.done >= p.total) $('#update-go').textContent = L('بيسطّب…', 'Installing…');
   });
   $('#app-version').textContent = await invoke('app_version');
   // Look for a new version a little after starting, then twice a day.

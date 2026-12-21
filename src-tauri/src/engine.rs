@@ -307,6 +307,8 @@ pub struct Settings {
     pub torrent_seed: bool,
     /// Upload cap while sharing, bytes per second, 0 = unlimited.
     pub torrent_upload_limit: u64,
+    /// "ar" or "en".
+    pub language: String,
 }
 
 impl Default for Settings {
@@ -329,6 +331,7 @@ impl Default for Settings {
             watch_clipboard: true,
             torrent_seed: false,
             torrent_upload_limit: 0,
+            language: "ar".into(),
         }
     }
 }
@@ -465,6 +468,7 @@ impl<R: Runtime> Manager<R> {
         };
         std::fs::create_dir_all(&data_dir).map_err(|e| e.to_string())?;
         let settings: Settings = read_json(&data_dir.join("settings.json")).unwrap_or_default();
+        crate::i18n::set(&settings.language);
         let records: Vec<Record> = read_json(&data_dir.join("downloads.json")).unwrap_or_default();
 
         let client = Client::builder()
@@ -584,7 +588,7 @@ impl<R: Runtime> Manager<R> {
     /// Adds several videos of a playlist, in order, into their own folder.
     pub fn add_playlist(self: &Arc<Self>, req: PlaylistRequest) -> Result<Vec<View>, String> {
         if req.entries.is_empty() {
-            return Err("اختار فيديو واحد على الأقل".into());
+            return Err(tr!("اختار فيديو واحد على الأقل", "Pick at least one video").into());
         }
         let (mut base, sort) = self.target_dir(req.dir);
         if sort {
@@ -596,7 +600,7 @@ impl<R: Runtime> Manager<R> {
         } else {
             base
         };
-        std::fs::create_dir_all(&dir).map_err(|e| format!("مش قادر أعمل الفولدر: {e}"))?;
+        std::fs::create_dir_all(&dir).map_err(|e| tr!("مش قادر أعمل الفولدر: {e}", "Can't create the folder: {e}"))?;
         let width = req.entries.iter().map(|e| e.index).max().unwrap_or(1).to_string().len().max(2);
         let now = now_ms();
         let mut views = Vec::new();
@@ -671,7 +675,7 @@ impl<R: Runtime> Manager<R> {
             self.request(&url, &headers).header(RANGE, "bytes=0-0").send(),
         )
         .await
-        .map_err(|_| "السيرفر ما ردش".to_string())?
+        .map_err(|_| tr!("السيرفر ما ردش", "The server didn't answer").to_string())?
         .map_err(|e| net_msg(&e))?;
         let st = resp.status();
         // Busy servers are fine: the engine waits and retries.
@@ -781,24 +785,23 @@ impl<R: Runtime> Manager<R> {
             (r.total, r.headers.clone(), r.video.is_some(), r.status == Status::Completed)
         };
         if done {
-            return Err("التحميل ده خلص خلاص".into());
+            return Err(tr!("التحميل ده خلص خلاص", "This download is already done").into());
         }
         if is_video {
-            return Err("الفيديوهات سهم بيجيب لها رابط جديد لوحده. دوس كمّل بس".into());
+            return Err(tr!("الفيديوهات سهم بيجيب لها رابط جديد لوحده. دوس كمّل بس", "Sahm gets a new link for videos by itself. Just click Resume").into());
         }
         let headers = if new_headers.is_empty() { old_headers } else { new_headers };
         let probe = self.probe(&url, &headers).await?;
         if let (Some(old), Some(new)) = (old_total, probe.total) {
             if old != new {
-                return Err(format!(
-                    "الرابط ده لملف تاني: حجمه {} والملف اللي بتحمّله {}",
+                return Err(tr!("الرابط ده لملف تاني: حجمه {} والملف اللي بتحمّله {}", "This link is for another file: its size is {} and the download's is {}",
                     human_size(new),
                     human_size(old)
                 ));
             }
         }
         if downloaded > 0 && !probe.resumable {
-            return Err("الرابط الجديد سيرفره مش بيسمح بالتكملة، فمقدرش أكمّل عليه اللي نزل".into());
+            return Err(tr!("الرابط الجديد سيرفره مش بيسمح بالتكملة، فمقدرش أكمّل عليه اللي نزل", "The new link's server doesn't allow resuming, so the downloaded part can't be continued").into());
         }
         // Stop it first if it is running, and wait for its connections to let go.
         if let Some(stop) = task.stop.lock().unwrap().as_ref() {
@@ -832,7 +835,7 @@ impl<R: Runtime> Manager<R> {
             .lock()
             .unwrap()
             .remove(id)
-            .ok_or_else(|| "التحميل مش موجود".to_string())?;
+            .ok_or_else(|| tr!("التحميل مش موجود", "Download not found").to_string())?;
         task.removed.store(true, Ordering::SeqCst);
         if let Some(stop) = task.stop.lock().unwrap().as_ref() {
             stop.store(true, Ordering::SeqCst);
@@ -877,18 +880,22 @@ impl<R: Runtime> Manager<R> {
         s.max_active = s.max_active.clamp(1, 20);
         if s.schedule_on {
             if parse_hm(&s.schedule_start).is_none() {
-                return Err("وقت بداية الجدولة مش مظبوط".into());
+                return Err(tr!("وقت بداية الجدولة مش مظبوط", "The schedule start time is not valid").into());
             }
             if !s.schedule_end.trim().is_empty() && parse_hm(&s.schedule_end).is_none() {
-                return Err("وقت نهاية الجدولة مش مظبوط".into());
+                return Err(tr!("وقت نهاية الجدولة مش مظبوط", "The schedule end time is not valid").into());
             }
         }
+        if s.language != "en" {
+            s.language = "ar".into();
+        }
+        crate::i18n::set(&s.language);
         s.download_dir = s.download_dir.trim().to_string();
         if s.download_dir.is_empty() {
-            return Err("اختار فولدر التحميل".into());
+            return Err(tr!("اختار فولدر التحميل", "Pick a download folder").into());
         }
         std::fs::create_dir_all(&s.download_dir)
-            .map_err(|e| format!("مش قادر أعمل الفولدر: {e}"))?;
+            .map_err(|e| tr!("مش قادر أعمل الفولدر: {e}", "Can't create the folder: {e}"))?;
         *self.settings.lock().unwrap() = s.clone();
         write_json(&self.data_dir.join("settings.json"), &s);
         self.pump();
@@ -908,7 +915,7 @@ impl<R: Runtime> Manager<R> {
         } else if done {
             platform::open(&rec.final_path())
         } else {
-            Err("التحميل لسه ما خلصش".into())
+            Err(tr!("التحميل لسه ما خلصش", "The download hasn't finished yet").into())
         }
     }
 
@@ -916,7 +923,7 @@ impl<R: Runtime> Manager<R> {
     pub fn finished_path(&self, id: &str) -> Result<PathBuf, String> {
         let rec = self.get(id)?.rec.lock().unwrap().clone();
         if rec.status != Status::Completed {
-            return Err("التحميل لسه ما خلصش".into());
+            return Err(tr!("التحميل لسه ما خلصش", "The download hasn't finished yet").into());
         }
         Ok(rec.final_path())
     }
@@ -941,7 +948,7 @@ impl<R: Runtime> Manager<R> {
             .unwrap()
             .get(id)
             .cloned()
-            .ok_or_else(|| "التحميل مش موجود".to_string())
+            .ok_or_else(|| tr!("التحميل مش موجود", "Download not found").to_string())
     }
 
     fn emit(&self, task: &Task) {
@@ -966,7 +973,7 @@ impl<R: Runtime> Manager<R> {
             {
                 let mut rec = task.rec.lock().unwrap();
                 rec.status = Status::Waiting;
-                rec.error = Some("النت فاصل، هكمّل لوحدي أول ما يرجع".into());
+                rec.error = Some(tr!("النت فاصل، هكمّل لوحدي أول ما يرجع", "No internet, resuming by itself once it's back").into());
                 for s in &mut rec.segments {
                     s.active = false;
                 }
@@ -1121,9 +1128,9 @@ impl<R: Runtime> Manager<R> {
             rec.file_name.clone()
         };
         if ok {
-            self.notify_text("خلص التحميل", &name);
+            self.notify_text(&tr!("خلص التحميل", "Download finished"), &name);
         } else {
-            self.notify_text("التحميل فشل", &format!("{name}\n{}", rec.error.unwrap_or_default()));
+            self.notify_text(&tr!("التحميل فشل", "Download failed"), &format!("{name}\n{}", rec.error.unwrap_or_default()));
         }
     }
 
@@ -1304,7 +1311,7 @@ impl<R: Runtime> Manager<R> {
         };
         tokio::fs::rename(&part, &final_path)
             .await
-            .map_err(|e| format!("الملف اتحمل بس مش قادر أغير اسمه: {e}"))?;
+            .map_err(|e| tr!("الملف اتحمل بس مش قادر أغير اسمه: {e}", "The file downloaded but can't be renamed: {e}"))?;
         Ok(true)
     }
 
@@ -1346,7 +1353,7 @@ impl<R: Runtime> Manager<R> {
         }
         let direct = res.streams.iter().all(|s| s.direct);
         if direct && res.streams.len() > 1 && tools.ffmpeg.is_none() {
-            return Err("محتاج ffmpeg عشان يدمج الصوت مع الصورة؛ سطّب أدوات الفيديو من الإعدادات".into());
+            return Err(tr!("محتاج ffmpeg عشان يدمج الصوت مع الصورة؛ سطّب أدوات الفيديو من الإعدادات", "ffmpeg is needed to merge audio and video; install the video tools from Settings").into());
         }
         if !has_name {
             let title = sanitize(&res.title);
@@ -1442,13 +1449,13 @@ impl<R: Runtime> Manager<R> {
         if let [only] = parts.as_slice() {
             tokio::fs::rename(only, &final_path)
                 .await
-                .map_err(|e| format!("الملف اتحمل بس مش قادر أغير اسمه: {e}"))?;
+                .map_err(|e| tr!("الملف اتحمل بس مش قادر أغير اسمه: {e}", "The file downloaded but can't be renamed: {e}"))?;
         } else {
-            let ffmpeg = tools.ffmpeg.as_deref().ok_or("محتاج ffmpeg عشان يدمج الصوت مع الصورة")?;
+            let ffmpeg = tools.ffmpeg.as_deref().ok_or(tr!("محتاج ffmpeg عشان يدمج الصوت مع الصورة", "ffmpeg is needed to merge audio and video"))?;
             video::merge(ffmpeg, &parts, &merge_path, &res.ext).await?;
             tokio::fs::rename(&merge_path, &final_path)
                 .await
-                .map_err(|e| format!("الملف اتحمل بس مش قادر أغير اسمه: {e}"))?;
+                .map_err(|e| tr!("الملف اتحمل بس مش قادر أغير اسمه: {e}", "The file downloaded but can't be renamed: {e}"))?;
             for p in &parts {
                 let _ = tokio::fs::remove_file(p).await;
             }
@@ -1480,7 +1487,7 @@ impl<R: Runtime> Manager<R> {
             let name = self.unique_name(&dir, &format!("{}.mp3", split_ext(&file_name).0), &id);
             let out = Path::new(&dir).join(&name);
             match tools.ffmpeg.as_deref() {
-                None => notes.push("ما اتحولش لـ MP3: محتاج ffmpeg".to_string()),
+                None => notes.push(tr!("ما اتحولش لـ MP3: محتاج ffmpeg", "Not converted to MP3: ffmpeg is needed").to_string()),
                 Some(ff) => match video::to_mp3(ff, &input, &out).await {
                     Ok(()) => {
                         let _ = tokio::fs::remove_file(&input).await;
@@ -1574,7 +1581,7 @@ impl<R: Runtime> Manager<R> {
         if let Some(dir) = part.parent() {
             tokio::fs::create_dir_all(dir)
                 .await
-                .map_err(|e| format!("مش قادر أعمل الفولدر: {e}"))?;
+                .map_err(|e| tr!("مش قادر أعمل الفولدر: {e}", "Can't create the folder: {e}"))?;
         }
 
         if total == Some(0) {
@@ -1589,13 +1596,13 @@ impl<R: Runtime> Manager<R> {
                 .truncate(!resumable)
                 .open(&part)
                 .await
-                .map_err(|e| format!("مش قادر أفتح الملف: {e}"))?;
+                .map_err(|e| tr!("مش قادر أفتح الملف: {e}", "Can't open the file: {e}"))?;
             if let (true, Some(t)) = (resumable, total) {
                 let len = file.metadata().await.map(|m| m.len()).unwrap_or(0);
                 if len != t {
                     file.set_len(t)
                         .await
-                        .map_err(|e| format!("مفيش مساحة كفاية على الهارد: {e}"))?;
+                        .map_err(|e| tr!("مفيش مساحة كفاية على الهارد: {e}", "Not enough disk space: {e}"))?;
                 }
             }
         }
@@ -1646,7 +1653,7 @@ impl<R: Runtime> Manager<R> {
         };
         if !complete {
             let last = shared.last.lock().unwrap().take();
-            return Err(last.unwrap_or_else(|| "التحميل وقف قبل ما يخلص".into()));
+            return Err(last.unwrap_or_else(|| tr!("التحميل وقف قبل ما يخلص", "The download stopped before finishing").into()));
         }
         Ok(true)
     }
@@ -1656,7 +1663,7 @@ impl<R: Runtime> Manager<R> {
         let mut file = match OpenOptions::new().write(true).open(&part).await {
             Ok(f) => f,
             Err(e) => {
-                *sh.fatal.lock().unwrap() = Some(format!("مش قادر أفتح الملف: {e}"));
+                *sh.fatal.lock().unwrap() = Some(tr!("مش قادر أفتح الملف: {e}", "Can't open the file: {e}"));
                 sh.running.fetch_sub(1, Ordering::SeqCst);
                 return;
             }
@@ -1755,7 +1762,7 @@ impl<R: Runtime> Manager<R> {
         let st = resp.status();
         if resumable && st != StatusCode::PARTIAL_CONTENT || !st.is_success() {
             let msg = if st.is_success() {
-                "السيرفر بطّل يقبل التحميل المتقطع".to_string()
+                tr!("السيرفر بطّل يقبل التحميل المتقطع", "The server stopped accepting split downloads").to_string()
             } else {
                 http_msg(st)
             };
@@ -1769,7 +1776,7 @@ impl<R: Runtime> Manager<R> {
         if let (true, Some(t)) = (resumable, total) {
             if let Some(server_total) = content_range_total(resp.headers()) {
                 if server_total != t {
-                    return Err(SegErr::Fatal("الملف اتغير على السيرفر، ابدأ التحميل من الأول".into()));
+                    return Err(SegErr::Fatal(tr!("الملف اتغير على السيرفر، ابدأ التحميل من الأول", "The file changed on the server, start the download over").into()));
                 }
             }
         }
@@ -1811,7 +1818,7 @@ impl<R: Runtime> Manager<R> {
 
             if let Err(e) = write_at(file, offset, &chunk[..take]).await {
                 task.rec.lock().unwrap().segments[idx].pos = offset;
-                return Err(SegErr::Fatal(format!("مشكلة في الكتابة على الهارد: {e}")));
+                return Err(SegErr::Fatal(tr!("مشكلة في الكتابة على الهارد: {e}", "Problem writing to disk: {e}")));
             }
             progressed = true;
             if take < chunk.len() {
@@ -1843,7 +1850,7 @@ impl<R: Runtime> Manager<R> {
                 Some(_) => {}
             }
         }
-        Err(SegErr::Retry("الاتصال اتقفل قبل ما الجزء يخلص".into(), progressed))
+        Err(SegErr::Retry(tr!("الاتصال اتقفل قبل ما الجزء يخلص", "The connection closed before the part finished").into(), progressed))
     }
 
     /// Sends progress to the UI twice a second and saves state every few seconds.
@@ -2052,9 +2059,9 @@ fn human_size(b: u64) -> String {
 
 fn check_url(url: &str) -> Result<String, String> {
     let url = url.trim();
-    let parsed = Url::parse(url).map_err(|_| "الرابط مش صحيح".to_string())?;
+    let parsed = Url::parse(url).map_err(|_| tr!("الرابط مش صحيح", "The link is not valid").to_string())?;
     if !matches!(parsed.scheme(), "http" | "https") {
-        return Err("الرابط لازم يبدأ بـ http أو https".into());
+        return Err(tr!("الرابط لازم يبدأ بـ http أو https", "The link must start with http or https").into());
     }
     Ok(url.to_string())
 }
@@ -2086,28 +2093,28 @@ fn free_name(dir: &str, name: &str) -> String {
 
 fn net_msg(e: &reqwest::Error) -> String {
     if e.is_timeout() {
-        "السيرفر مش بيرد (timeout)".into()
+        tr!("السيرفر مش بيرد (timeout)", "The server isn't answering (timeout)").into()
     } else if e.is_connect() {
-        "مش قادر أوصل للسيرفر، اتأكد من النت".into()
+        tr!("مش قادر أوصل للسيرفر، اتأكد من النت", "Can't reach the server, check your internet").into()
     } else {
         // reqwest's own message is vague; the root cause is at the end of the chain.
         let mut cause: &dyn std::error::Error = e;
         while let Some(next) = cause.source() {
             cause = next;
         }
-        format!("مشكلة في الاتصال: {cause}")
+        tr!("مشكلة في الاتصال: {cause}", "Connection problem: {cause}")
     }
 }
 
 fn http_msg(st: StatusCode) -> String {
     match st.as_u16() {
-        401 => "الملف محتاج تسجيل دخول (401)".into(),
-        403 => "الرابط محمي أو انتهى (403)".into(),
-        404 => "الملف مش موجود على السيرفر (404)".into(),
-        410 => "الرابط انتهى (410)".into(),
-        429 => "السيرفر بيقول طلبات كتير، استنى شوية (429)".into(),
-        503 => "السيرفر مشغول دلوقتي (503)".into(),
-        code => format!("السيرفر رد بخطأ {code}"),
+        401 => tr!("الملف محتاج تسجيل دخول (401)", "The file needs a sign-in (401)").into(),
+        403 => tr!("الرابط محمي أو انتهى (403)", "The link is protected or expired (403)").into(),
+        404 => tr!("الملف مش موجود على السيرفر (404)", "The file isn't on the server (404)").into(),
+        410 => tr!("الرابط انتهى (410)", "The link expired (410)").into(),
+        429 => tr!("السيرفر بيقول طلبات كتير، استنى شوية (429)", "The server says too many requests, wait a bit (429)").into(),
+        503 => tr!("السيرفر مشغول دلوقتي (503)", "The server is busy right now (503)").into(),
+        code => tr!("السيرفر رد بخطأ {code}", "The server answered with error {code}"),
     }
 }
 

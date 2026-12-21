@@ -1,0 +1,90 @@
+{
+  "name": {
+    "message": "سهم - Sahm"
+  },
+  "description": {
+    "message": "يبعت تحميلات المتصفح لبرنامج سهم عشان تتحمل أسرع على اتصالات كتير"
+  },
+  "appName": {
+    "message": "سهم"
+  },
+  "checking": {
+    "message": "بيدوّر على البرنامج…"
+  },
+  "grabVideo": {
+    "message": "حمّل فيديو الصفحة دي"
+  },
+  "grabFiles": {
+    "message": "هات كل الملفات اللي في الصفحة دي"
+  },
+  "sendDownloads": {
+    "message": "ابعت التحميلات لسهم"
+  },
+  "videoButtonOption": {
+    "message": "زرار \"حمّل بسهم\" فوق الفيديوهات"
+  },
+  "skipSmaller": {
+    "message": "سيب الملفات الأصغر من"
+  },
+  "noLimit": {
+    "message": "مفيش حد"
+  },
+  "hint": {
+    "message": "كليك يمين على أي رابط ← <b>حمّل بسهم</b><br>أو على أي فيديو ← <b>حمّل الفيديو اللي في الصفحة دي</b><br>أو في أي حتة في الصفحة ← <b>هات كل الملفات</b>"
+  },
+  "running": {
+    "message": "سهم شغال، التحميلات هتروحله"
+  },
+  "notRunning": {
+    "message": "سهم مش مفتوح، التحميلات هتفضل في كروم"
+  },
+  "cantReadPage": {
+    "message": "سهم ما قدرش يقرا الصفحة: $ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "cantTake": {
+    "message": "سهم ما قدرش ياخدها: $ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "startSahmFirst": {
+    "message": "شغّل سهم الأول"
+  },
+  "menuLink": {
+    "message": "حمّل بسهم"
+  },
+  "menuMedia": {
+    "message": "حمّل الملف ده بسهم"
+  },
+  "menuGrab": {
+    "message": "هات كل الملفات اللي في الصفحة دي بسهم"
+  },
+  "menuPageVideo": {
+    "message": "حمّل الفيديو اللي في الصفحة دي بسهم"
+  },
+  "buttonLabel": {
+    "message": "حمّل بسهم"
+  },
+  "buttonTitle": {
+    "message": "حمّل الفيديو ده بسهم"
+  },
+  "sending": {
+    "message": "بيبعت لسهم…"
+  },
+  "reloadPage": {
+    "message": "اعمل Reload للصفحة"
+  },
+  "sent": {
+    "message": "اتبعت لسهم ✓"
+  },
+  "sahmNotRunning": {
+    "message": "سهم مش شغال"
+  }
+}

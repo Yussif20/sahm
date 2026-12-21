@@ -69,14 +69,14 @@ pub fn hash_file(
 ) -> Result<HashResult, String> {
     let expected = match expected.map(str::trim).filter(|e| !e.is_empty()) {
         Some(text) => Some(find_hash(text).ok_or_else(|| {
-            "دي مش بصمة: البصمة حروف وأرقام إنجليزي (0-9 و a-f) وطولها 32 أو 40 أو 64 أو 128".to_string()
+            tr!("دي مش بصمة: البصمة حروف وأرقام إنجليزي (0-9 و a-f) وطولها 32 أو 40 أو 64 أو 128", "That's not a hash: a hash is 0-9 and a-f, 32, 40, 64 or 128 characters long").to_string()
         })?),
         None => None,
     };
     let algo = expected.as_deref().map_or(Algo::Sha256, |e| Algo::from_len(e.len()).unwrap());
     let file = File::open(path).map_err(|e| match e.kind() {
-        io::ErrorKind::NotFound => "الملف مش موجود في مكانه، يمكن اتنقل أو اتمسح".to_string(),
-        _ => format!("مقدرتش أفتح الملف: {e}"),
+        io::ErrorKind::NotFound => tr!("الملف مش موجود في مكانه، يمكن اتنقل أو اتمسح", "The file isn't where it was, maybe it was moved or deleted").to_string(),
+        _ => tr!("مقدرتش أفتح الملف: {e}", "Couldn't open the file: {e}"),
     })?;
     let total = file.metadata().map(|m| m.len()).unwrap_or(0);
     let mut report = |done: u64| progress(done, total);
@@ -86,7 +86,7 @@ pub fn hash_file(
         Algo::Sha256 => digest::<sha2::Sha256>(file, &mut report),
         Algo::Sha512 => digest::<sha2::Sha512>(file, &mut report),
     }
-    .map_err(|e| format!("حصلت مشكلة وأنا بقرا الملف: {e}"))?;
+    .map_err(|e| tr!("حصلت مشكلة وأنا بقرا الملف: {e}", "Problem while reading the file: {e}"))?;
     let matched = expected.as_ref().map(|e| *e == hash);
     Ok(HashResult { algo: algo.name(), hash, matched, expected })
 }

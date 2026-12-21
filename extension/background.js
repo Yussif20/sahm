@@ -190,7 +190,7 @@ async function pickMedia(tabId, frameId) {
 
 // The button over a player was clicked.
 async function grabPlayingVideo(msg, sender) {
-  if (!(await sahmRunning())) throw new Error('شغّل سهم الأول');
+  if (!(await sahmRunning())) throw new Error(chrome.i18n.getMessage('startSahmFirst'));
   const frameUrl = msg.pageUrl || sender.url;
   const topUrl = sender.tab?.url || frameUrl;
   // Sites yt-dlp knows: their page gives every quality.
@@ -294,20 +294,20 @@ chrome.runtime.onStartup.addListener(() => { sahmPing(); });
 chrome.runtime.onInstalled.addListener(() => {
   sahmPing();
   chrome.contextMenus.removeAll(() => {
-    chrome.contextMenus.create({ id: 'sahm-link', title: 'حمّل بسهم', contexts: ['link'] });
+    chrome.contextMenus.create({ id: 'sahm-link', title: chrome.i18n.getMessage('menuLink'), contexts: ['link'] });
     chrome.contextMenus.create({
       id: 'sahm-media',
-      title: 'حمّل الملف ده بسهم',
+      title: chrome.i18n.getMessage('menuMedia'),
       contexts: ['video', 'audio', 'image'],
     });
     chrome.contextMenus.create({
       id: 'sahm-grab',
-      title: 'هات كل الملفات اللي في الصفحة دي بسهم',
+      title: chrome.i18n.getMessage('menuGrab'),
       contexts: ['page', 'frame', 'link', 'image'],
     });
     chrome.contextMenus.create({
       id: 'sahm-page-video',
-      title: 'حمّل الفيديو اللي في الصفحة دي بسهم',
+      title: chrome.i18n.getMessage('menuPageVideo'),
       contexts: ['page', 'video', 'frame'],
     });
   });

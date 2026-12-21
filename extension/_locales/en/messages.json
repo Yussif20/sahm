@@ -1,0 +1,90 @@
+{
+  "name": {
+    "message": "Sahm"
+  },
+  "description": {
+    "message": "Hands browser downloads to Sahm so they download faster over many connections"
+  },
+  "appName": {
+    "message": "Sahm"
+  },
+  "checking": {
+    "message": "Looking for Sahm…"
+  },
+  "grabVideo": {
+    "message": "Download this page's video"
+  },
+  "grabFiles": {
+    "message": "Get every file on this page"
+  },
+  "sendDownloads": {
+    "message": "Send downloads to Sahm"
+  },
+  "videoButtonOption": {
+    "message": "\"Download with Sahm\" button over videos"
+  },
+  "skipSmaller": {
+    "message": "Leave files smaller than"
+  },
+  "noLimit": {
+    "message": "No limit"
+  },
+  "hint": {
+    "message": "Right-click any link → <b>Download with Sahm</b><br>or any video → <b>Download this page's video</b><br>or anywhere on the page → <b>Get every file</b>"
+  },
+  "running": {
+    "message": "Sahm is running, downloads go to it"
+  },
+  "notRunning": {
+    "message": "Sahm isn't open, downloads stay in Chrome"
+  },
+  "cantReadPage": {
+    "message": "Sahm couldn't read the page: $ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "cantTake": {
+    "message": "Sahm couldn't take it: $ERROR$",
+    "placeholders": {
+      "error": {
+        "content": "$1"
+      }
+    }
+  },
+  "startSahmFirst": {
+    "message": "Start Sahm first"
+  },
+  "menuLink": {
+    "message": "Download with Sahm"
+  },
+  "menuMedia": {
+    "message": "Download this file with Sahm"
+  },
+  "menuGrab": {
+    "message": "Get every file on this page with Sahm"
+  },
+  "menuPageVideo": {
+    "message": "Download this page's video with Sahm"
+  },
+  "buttonLabel": {
+    "message": "Download with Sahm"
+  },
+  "buttonTitle": {
+    "message": "Download this video with Sahm"
+  },
+  "sending": {
+    "message": "Sending to Sahm…"
+  },
+  "reloadPage": {
+    "message": "Reload the page"
+  },
+  "sent": {
+    "message": "Sent to Sahm ✓"
+  },
+  "sahmNotRunning": {
+    "message": "Sahm isn't running"
+  }
+}

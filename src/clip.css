@@ -23,5 +23,7 @@ body.clip {
 .clip-stop:hover { color: var(--soft); }
 .clip-timer { margin: auto -16px 0; height: 3px; background: rgba(255, 255, 255, .06); }
 .clip-timer i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #6f42f5, #e03a8c 70%, #ff9a5a); transform-origin: right; }
+:root[dir=ltr] .clip-timer i { transform-origin: left; }
 body.clip:hover .clip-timer i { animation-play-state: paused !important; }
 @keyframes drain { to { transform: scaleX(0); } }
+:root[dir=ltr] :is(#clip-name, #clip-url) { text-align: left; }
